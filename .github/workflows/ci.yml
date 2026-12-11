@@ -370,7 +370,15 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        # 用 17 而不是 16：runner 的 apt 只提供 postgresql-client 18（见下方
+        # "Install PostgreSQL client"），而 pg_dump 18 的产物里带
+        # `SET transaction_timeout = 0`——这个 GUC 是 PG 17 才有的，
+        # 恢复到 PG 16 会报 `unrecognized configuration parameter "transaction_timeout"`，
+        # 06 组恢复演练因此失败（run #3：18 passed / 2 failed）。
+        # 服务端 ≥17 才能吃下 18 的 dump；schema 冒烟仍由 pg-smoke 在 pg16 上守。
+        # （不改回 16 + 装 client 16：ubuntu-26.04 默认源没有 client 16，走 PGDG
+        # 又引入外部源依赖，不如把服务端对齐客户端。）
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_USER: app
           POSTGRES_PASSWORD: app
@@ -454,45 +462,16 @@ jobs:
         run: pnpm build
 
       # 恢复演练用 pg_dump / pg_restore（06 组在 Linux 上走 drill_restore.sh）。
-      # runner 镜像自带的版本随镜像漂移，这里显式装一次，避免「换个镜像就红」。
+      # runner 镜像自带的版本随镜像漂移，这里显式装一次；装到的 client 版本与
+      # 上面 postgres 服务端版本的关系见服务定义处的注释（服务端已对齐到 ≥17）。
       - name: Install PostgreSQL client
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
-
-      # 首跑（run #2）卡在这里：Playwright 报 "Timed out waiting 120000ms from
-      # config.webServer."，但日志里没有任何 server 输出。先用同一套 env 把两个
-      # webServer 手动拉起来并打印它们的日志，把「谁没起来」变成一步可见的事实。
-      - name: E2E preflight (webServer diagnostics)
-        working-directory: frontend
         run: |
-          set -x
-          export APP_ENV="$APP_ENV" APP_DEV_AUTH_ENABLED="$APP_DEV_AUTH_ENABLED"
-          export APP_JWT_SECRET="$APP_JWT_SECRET"
-          export APP_DATABASE_URL="$E2E_DATABASE_URL" APP_REDIS_URL="$E2E_REDIS_URL"
-          export E2E_BACKEND_HOST=127.0.0.1 E2E_BACKEND_PORT=8001
-          (cd ../backend && .venv/bin/python -m scripts.serve_e2e > /tmp/be.log 2>&1 & echo $! > /tmp/be.pid)
-          for i in $(seq 1 45); do
-            code=$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:8001/api/v1/health || true)
-            echo "backend try $i: $code"
-            [ "$code" = "200" ] && break
-            sleep 1
-          done
-          echo '--- backend log ---'; cat /tmp/be.log || true
-          node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5174 --strictPort > /tmp/fe.log 2>&1 &
-          echo $! > /tmp/fe.pid
-          for i in $(seq 1 45); do
-            code=$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:5174/ || true)
-            echo "frontend try $i: $code"
-            [ "$code" = "200" ] && break
-            sleep 1
-          done
-          echo '--- frontend log ---'; cat /tmp/fe.log || true
-          kill $(cat /tmp/be.pid) $(cat /tmp/fe.pid) 2>/dev/null || true
-          sleep 2
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+          pg_dump --version; pg_restore --version; psql --version
 
       - name: Run E2E
         working-directory: frontend
-        env:
-          DEBUG: pw:webserver
         run: pnpm e2e
 
       - name: Upload report on failure
@@ -503,6 +482,10 @@ jobs:
           path: |
             frontend/e2e/.report
             frontend/e2e/.artifacts
+          # .report / .artifacts 是点目录；upload-artifact@v4 默认不上传隐藏文件，
+          # 不打开这个开关时失败永远拿不到 HTML 报告和 trace（只会看到
+          # "No files were found with the provided path"）。
+          include-hidden-files: true
           retention-days: 7
 
   # 密钥泄漏闸门（版本与交付治理）

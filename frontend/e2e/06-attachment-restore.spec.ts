@@ -190,7 +190,11 @@ test.describe('带附件的备份与恢复', () => {
     });
     const report = JSON.parse(stdout.trim()) as DrillReport;
     expect(report.objects_archive).toBeTruthy();
-    expect(existsSync(report.objects_archive), '附件归档未生成').toBe(true);
-    expect(existsSync(report.dump_file), 'PG dump 未生成').toBe(true);
+    // 演练脚本从 REPO_ROOT 运行并输出**相对**路径（Linux 下 BACKUP_DIR 默认
+    // `backups/drill`），而 Playwright worker 的 cwd 是 frontend/：直接 existsSync
+    // 会在 Linux 上错判成「文件不存在」。Windows 的 .ps1 输出绝对路径掩盖了这个差异，
+    // 所以这里统一按 REPO_ROOT 解析（绝对路径原样返回）。
+    expect(existsSync(resolve(REPO_ROOT, report.objects_archive)), '附件归档未生成').toBe(true);
+    expect(existsSync(resolve(REPO_ROOT, report.dump_file)), 'PG dump 未生成').toBe(true);
   });
 });

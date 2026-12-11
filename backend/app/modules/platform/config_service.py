@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any, Iterator
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from app.kernel.config.registry import ConfigRegistry, deep_merge
 from app.kernel.contracts.context import RequestContext
@@ -52,6 +53,10 @@ class ConfigService(ConfigAdminService):
         self._audit = audit
         self._suppress_listener = False
         self._background: set[asyncio.Task[Any]] = set()
+        # 外部快照写入是「合并式」的：一串注册表变动只落一次（或几次）快照，
+        # 而不是每个变动各派一个写入任务去抢同一个 MAX(version)+1。
+        self._external_pending: asyncio.Task[Any] | None = None
+        self._external_dirty = False
 
     # -- startup ----------------------------------------------------------
     async def backfill(self) -> int:
@@ -198,18 +203,15 @@ class ConfigService(ConfigAdminService):
                 row.version = int(row.version or 0) + 1
                 row.is_active = True
                 row.updated_by = ctx.user_id
-            version_number = await self._next_version_number(session)
-            session.add(
-                ConfigVersion(
-                    version=version_number,
-                    section=section,
-                    scope=scope,
-                    space_id=space_id,
-                    before=before,
-                    after=merged,
-                    change_note=note,
-                    created_by=ctx.user_id,
-                )
+            version_number = await self._add_version_row(
+                session,
+                section=section,
+                scope=scope,
+                space_id=space_id,
+                before=before,
+                after=merged,
+                change_note=note,
+                created_by=ctx.user_id,
             )
             await session.flush()
 
@@ -252,6 +254,53 @@ class ConfigService(ConfigAdminService):
         current = await session.scalar(select(func.coalesce(func.max(ConfigVersion.version), 0)))
         return int(current or 0) + 1
 
+    async def _add_version_row(
+        self,
+        session: Any,
+        *,
+        section: str,
+        scope: str,
+        space_id: Any,
+        before: dict[str, Any],
+        after: dict[str, Any],
+        change_note: str | None,
+        created_by: Any,
+        attempts: int = 8,
+    ) -> int:
+        """插入一行 ``config_versions`` 并返回版本号，撞号时重算重试。
+
+        ``uq_config_versions_version`` 是全表唯一约束，而版本号取自
+        ``MAX(version) + 1``：请求线程里的 publish 与后台的外部快照写入者
+        （``_write_external_snapshot``）可能同时算出同一个号。没有重试时，
+        后台那一侧会把 ``IntegrityError`` 吞掉（只留一条报错日志）而**少记一行变更**，
+        请求那一侧则可能把整笔业务事务带崩。用 SAVEPOINT 只回滚这次插入，
+        然后重算版本号再试——业务事务的其它写入不受影响。
+        """
+
+        last_error: IntegrityError | None = None
+        for _ in range(attempts):
+            number = await self._next_version_number(session)
+            try:
+                async with session.begin_nested():
+                    session.add(
+                        ConfigVersion(
+                            version=number,
+                            section=section,
+                            scope=scope,
+                            space_id=space_id,
+                            before=before,
+                            after=after,
+                            change_note=change_note,
+                            created_by=created_by,
+                        )
+                    )
+                    await session.flush()
+                return number
+            except IntegrityError as exc:  # 只可能是 version 撞号
+                last_error = exc
+        assert last_error is not None
+        raise last_error
+
     def _on_version_change(self, version: int) -> None:
         if self._suppress_listener:
             return
@@ -270,26 +319,45 @@ class ConfigService(ConfigAdminService):
         except RuntimeError:
             logger.warning("配置版本 %s 变化未落库：无运行中的事件循环", version)
             return
-        task = loop.create_task(self._write_external_snapshot(version))
+        # 并发合流：已有写入任务在飞时只记一个「还脏」标记，由那个任务循环收尾。
+        # 一次建空间/切空间会连续改十来个 section，若不合并，就是十来个写入任务
+        # 同时对 config_versions 做 MAX(version)+1，撞号概率随并发线性上升。
+        if self._external_pending is not None and not self._external_pending.done():
+            self._external_dirty = True
+            return
+        task = loop.create_task(self._drain_external_snapshots(version))
+        self._external_pending = task
         self._background.add(task)
-        task.add_done_callback(self._background.discard)
+
+        def _done(finished: asyncio.Task[Any]) -> None:
+            self._background.discard(finished)
+            if self._external_pending is finished:
+                self._external_pending = None
+
+        task.add_done_callback(_done)
+
+    async def _drain_external_snapshots(self, version: int) -> None:
+        """把这一串外部注册表变动写成快照行；期间再有变动就补一轮。"""
+
+        while True:
+            self._external_dirty = False
+            await self._write_external_snapshot(version)
+            if not self._external_dirty:
+                return
 
     async def _write_external_snapshot(self, version: int) -> None:
         snapshot = self._registry.snapshot(None)
         try:
             async with self._db.session() as session:
-                number = await self._next_version_number(session)
-                session.add(
-                    ConfigVersion(
-                        version=number,
-                        section=EXTERNAL_SECTION,
-                        scope=SCOPE_GLOBAL,
-                        space_id=None,
-                        before={},
-                        after=snapshot,
-                        change_note=f"external registry version {version}",
-                        created_by=None,
-                    )
+                await self._add_version_row(
+                    session,
+                    section=EXTERNAL_SECTION,
+                    scope=SCOPE_GLOBAL,
+                    space_id=None,
+                    before={},
+                    after=snapshot,
+                    change_note=f"external registry version {version}",
+                    created_by=None,
                 )
         except Exception:  # noqa: BLE001 - never break config reads
             logger.exception("外部配置版本快照写入失败: %s", version)

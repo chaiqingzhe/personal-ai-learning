@@ -387,6 +387,50 @@ def test_config_publish_hot_applies_and_records_version(client, app) -> None:
     assert rows[0]["change_note"] == "hot fix"
 
 
+def test_config_version_number_collision_is_retried(client, app, monkeypatch) -> None:
+    """``MAX(version)+1`` 撞号时重算重试，既不丢变更行也不把请求带崩。
+
+    触发场景是真的：publish 在请求事务里算号、后台外部快照
+    （``_write_external_snapshot``）在同一张表上并发算号，两者可能拿到同一个
+    值，而 ``uq_config_versions_version`` 是全表唯一约束。
+    """
+
+    space_id = uuid4()
+    head = headers(space_id=space_id)
+    first = client.put(
+        f"{BASE}/config/tutor",
+        json={"value": {"max_hint_level": 2}},
+        headers=head,
+    )
+    assert first.status_code == 200, first.text
+
+    service = app.state.ctx.with_module("platform").get_service(ConfigAdminService)
+    real_next = service._next_version_number
+    calls = {"n": 0}
+
+    async def colliding_next(session):  # noqa: ANN001, ANN202
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # 第一次返回已被占用的号，模拟并发写入者抢先插入
+            return 1
+        return await real_next(session)
+
+    monkeypatch.setattr(service, "_next_version_number", colliding_next)
+
+    second = client.put(
+        f"{BASE}/config/tutor",
+        json={"value": {"max_hint_level": 3}},
+        headers=head,
+    )
+    assert second.status_code == 200, second.text
+    assert calls["n"] >= 2, "撞号之后必须重算版本号再试"
+
+    rows = client.get(f"{BASE}/config/versions", headers=head).json()
+    numbers = [row["version"] for row in rows]
+    assert len(numbers) == len(set(numbers)), f"版本号出现重复：{numbers}"
+    assert rows[0]["after"]["max_hint_level"] == 3
+
+
 def test_config_rollback_restores_previous_value(client, app) -> None:
     space_id = uuid4()
     head = headers(space_id=space_id)

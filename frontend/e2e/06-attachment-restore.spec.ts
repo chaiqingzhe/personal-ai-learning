@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -38,9 +38,35 @@ const DRILL_DATABASE_URL = (
   process.env.E2E_DATABASE_URL ?? 'postgresql+asyncpg://app:app@127.0.0.1:55432/learning'
 ).replace(/^postgresql\+(asyncpg|psycopg):\/\//, 'postgresql://');
 
+/**
+ * 当前迁移 head —— 从 ``backend/alembic/versions/*.py`` 现算，**不写死**。
+ *
+ * head 的定义与 alembic 一致：出现在某个 ``revision``、但没被任何 ``down_revision``
+ * 引用的那一个。加迁移时这里自动跟上；出现 0 个或多个 head 直接判失败，
+ * 因为多 head 意味着 ``upgrade head`` 不可复现，恢复演练的前提就不成立了。
+ */
+function currentAlembicHead(): string {
+  const versionsDir = join(REPO_ROOT, 'backend', 'alembic', 'versions');
+  const revisions = new Set<string>();
+  const downRevisions = new Set<string>();
+  for (const file of readdirSync(versionsDir)) {
+    if (!file.endsWith('.py')) continue;
+    const source = readFileSync(join(versionsDir, file), 'utf8');
+    const revision = source.match(/^\s*revision(?::[^=\n]+)?\s*=\s*["']([^"']+)["']/m);
+    if (revision) revisions.add(revision[1]);
+    // down_revision 可能是 None / 单值 / 元组（merge revision），统一取引号里的串。
+    const down = source.match(/^\s*down_revision(?::[^=\n]+)?\s*=\s*([\s\S]{0,200})/m);
+    if (down) for (const hit of down[1].matchAll(/["']([^"']+)["']/g)) downRevisions.add(hit[1]);
+  }
+  const heads = [...revisions].filter((revision) => !downRevisions.has(revision)).sort();
+  expect(heads, `alembic 应只有一个 head，实际：${heads.join(', ') || '(无)'}`).toHaveLength(1);
+  return heads[0];
+}
+
 interface DrillReport {
   ok: boolean;
   revision: string;
+  expected_revision?: string;
   rpo_seconds: number;
   rto_seconds: number;
   checks: {
@@ -121,9 +147,10 @@ test.describe('带附件的备份与恢复', () => {
     const report = JSON.parse(stdout.trim()) as DrillReport;
 
     // ---- 4. 结论断言
+    const expectedHead = currentAlembicHead();
     expect(report.ok, `演练未通过：\n${stdout}`).toBe(true);
-    expect(report.revision).toBe('017_merge_ab_heads');
-    expect(report.checks.revision).toBe('017_merge_ab_heads');
+    expect(report.revision).toBe(expectedHead);
+    expect(report.checks.revision).toBe(expectedHead);
     expect(report.checks.questions).toBeGreaterThan(0);
     expect(report.checks.objects_restored).toBeGreaterThan(0);
     expect(report.checks.objects_checksum_match, '附件恢复后校验和不一致').toBe(1);

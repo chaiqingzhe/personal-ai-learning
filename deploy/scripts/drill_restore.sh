@@ -25,11 +25,38 @@ OBJECTS_DIR="${OBJECTS_DIR:-data/objects}"
 FRONTEND_DIST="${FRONTEND_DIST:-frontend/dist}"
 SCRATCH_DB="${SCRATCH_DB:-learning_drill}"
 BACKUP_DIR="${BACKUP_DIR:-backups/drill}"
-EXPECTED_REVISION="${EXPECTED_REVISION:-017_merge_ab_heads}"
 PYTHON_BIN="${PYTHON:-python3}"
 
 log() { printf '[drill] %s\n' "$*" >&2; }
 die() { printf '[drill] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# 当前迁移 head：从 alembic/versions/*.py 现算，**不写死**。
+# 规则与 alembic 一致：出现在 revision、但没被任何 down_revision 引用的那一个。
+# head 数不等于 1 直接退出——多 head 时 `upgrade head` 不可复现，演练结论无意义。
+resolve_alembic_head() {
+    "$PYTHON_BIN" - "$1" <<'PY'
+import pathlib
+import re
+import sys
+
+revisions: set[str] = set()
+down_revisions: set[str] = set()
+for path in sorted(pathlib.Path(sys.argv[1]).glob("*.py")):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    match = re.search(r'(?m)^\s*revision(?::[^=\n]+)?\s*=\s*["\']([^"\']+)["\']', text)
+    if match:
+        revisions.add(match.group(1))
+    down = re.search(r'(?m)^\s*down_revision(?::[^=\n]+)?\s*=\s*([\s\S]{0,200})', text)
+    if down:
+        down_revisions.update(re.findall(r'["\']([^"\']+)["\']', down.group(1)))
+heads = sorted(revisions - down_revisions)
+if len(heads) != 1:
+    sys.exit(f"alembic 应只有一个 head，实际：{heads}")
+print(heads[0])
+PY
+}
+
+EXPECTED_REVISION="${EXPECTED_REVISION:-$(resolve_alembic_head "$(dirname "${BASH_SOURCE[0]}")/../../backend/alembic/versions")}"
 
 # MSYS/Git-Bash 的 tar 会把 "D:/x" 当成远程主机 "D"，这里统一转成 /d/x。
 # 在真正的 Linux 上这个函数是恒等变换。
@@ -165,8 +192,8 @@ rto="$(awk -v a="$failure_at" -v b="$finished_at" 'BEGIN{printf "%.3f", b-a}')"
 # ---- 5. 清理 ----------------------------------------------------------------
 psql_do postgres "DROP DATABASE IF EXISTS $SCRATCH_DB WITH (FORCE);" >/dev/null 2>&1 || true
 
-printf '{"ok":%s,"revision":"%s","rpo_seconds":%s,"rto_seconds":%s,' \
-    "$([ "$ok" -eq 1 ] && echo true || echo false)" "$revision" "$rpo" "$rto"
+printf '{"ok":%s,"revision":"%s","expected_revision":"%s","rpo_seconds":%s,"rto_seconds":%s,' \
+    "$([ "$ok" -eq 1 ] && echo true || echo false)" "$revision" "$EXPECTED_REVISION" "$rpo" "$rto"
 printf '"checks":{"revision":"%s","questions":%s,"source_documents":%s,"spaces":%s,' \
     "$revision" "${questions:-0}" "${documents:-0}" "${spaces:-0}"
 printf '"objects_restored":%s,"objects_checksum_match":%s,"frontend_artifact_sha256":%s,"git_sha":%s},' \

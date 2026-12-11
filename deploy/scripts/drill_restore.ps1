@@ -57,6 +57,28 @@ function Resolve-PgBin {
     return $found[0]
 }
 
+# 当前迁移 head：从 alembic/versions/*.py 现算（被 down_revision 引用的就不是 head）。
+# 不写死版本号，加迁移时本脚本自动跟上；head 数不等于 1 直接抛错，因为
+# 多 head 时 `upgrade head` 不可复现，恢复演练的结论就没意义了。
+function Resolve-AlembicHead([string]$VersionsDir) {
+    $revisions = @{}
+    $downRevisions = @{}
+    Get-ChildItem -Path $VersionsDir -Filter '*.py' -File | ForEach-Object {
+        $text = Get-Content -Path $_.FullName -Raw -Encoding UTF8
+        if ($text -match '(?m)^\s*revision(?::[^=\r\n]+)?\s*=\s*["'']([^"'']+)["'']') {
+            $revisions[$Matches[1]] = $true
+        }
+        if ($text -match '(?m)^\s*down_revision(?::[^=\r\n]+)?\s*=\s*([\s\S]{0,200})') {
+            foreach ($m in [regex]::Matches($Matches[1], '["'']([^"'']+)["'']')) {
+                $downRevisions[$m.Groups[1].Value] = $true
+            }
+        }
+    }
+    $heads = @($revisions.Keys | Where-Object { -not $downRevisions.ContainsKey($_) } | Sort-Object)
+    if ($heads.Count -ne 1) { throw "alembic 应只有一个 head，实际：$($heads -join ', ')" }
+    return $heads[0]
+}
+
 $pgBin = Resolve-PgBin
 $env:PGPASSWORD = $PgPassword
 $psql = Join-Path $pgBin 'psql.exe'
@@ -160,7 +182,9 @@ $checks['frontend_artifact_sha256'] = if (Test-Path (Join-Path $FrontendDist 'in
 $checks['git_sha'] = (& git -C (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path rev-parse HEAD 2>$null)
 $checks['git_sha'] = if ($checks['git_sha']) { $checks['git_sha'].Trim() } else { $null }
 
-$ok = ($revision -eq '017_merge_ab_heads') -and ($checks['questions'] -ge 1) -and ($objectsVerified -eq 1 -or -not $objectsPresent)
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$expectedHead = Resolve-AlembicHead (Join-Path $repoRoot 'backend/alembic/versions')
+$ok = ($revision -eq $expectedHead) -and ($checks['questions'] -ge 1) -and ($objectsVerified -eq 1 -or -not $objectsPresent)
 
 $finishedAt = Get-Date
 $rtoSeconds = [math]::Round(($finishedAt - $failureAt).TotalSeconds, 3)
@@ -171,6 +195,7 @@ $rtoSeconds = [math]::Round(($finishedAt - $failureAt).TotalSeconds, 3)
 [pscustomobject]@{
     ok                = $ok
     revision          = $revision
+    expected_revision = $expectedHead
     rpo_seconds       = $rpoSeconds
     rto_seconds       = $rtoSeconds
     backup_seconds    = [math]::Round(($backupCompletedAt - $startedAt).TotalSeconds, 3)

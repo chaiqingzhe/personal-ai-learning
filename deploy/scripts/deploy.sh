@@ -202,6 +202,18 @@ for unit in "$SYSTEMD_DIR"/personal-ai-*.service "$SYSTEMD_DIR"/personal-ai-*.ti
     run sudo cp -p "$unit" "$unit.bak-$STAMP"
 done
 
+# 1f. 附件（对象存储）快照。
+# 二进制原文不进数据库（只记 storage_uri），所以只备份 DB 会得到「库里说附件在、
+# 磁盘上没有」的假恢复。对象目录按 space/sha 分片，原地 tar 即可，不必停服。
+OBJECTS_DIR="${APP_OBJECTS_DIR:-$DATA_DIR/objects}"
+OBJECTS_BAK="$APP_ROOT/objects.bak-$STAMP.tar.gz"
+if [ -d "$OBJECTS_DIR" ] && [ -n "$(ls -A "$OBJECTS_DIR" 2>/dev/null)" ]; then
+    run tar -czf "$OBJECTS_BAK" -C "$(dirname "$OBJECTS_DIR")" "$(basename "$OBJECTS_DIR")"
+    log "附件快照：$OBJECTS_BAK（$(find "$OBJECTS_DIR" -type f | wc -l) 个对象）"
+else
+    warn "没有 $OBJECTS_DIR 或目录为空 —— 附件未纳入本次备份（rollback 会跳过附件恢复）"
+fi
+
 BACKUP_DONE=1
 log "备份完成：$BACKUPS_DIR/learning-*.db、$DB_BAK、$APP_ROOT/backend.bak-$STAMP.tar.gz"
 

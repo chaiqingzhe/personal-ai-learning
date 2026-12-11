@@ -23,3 +23,10 @@ pnpm-debug.log*
 # 缓存
 .vite/
 *.tsbuildinfo
+
+# Playwright（B4 端到端）：运行产物与种子夹具都不入库
+e2e/.artifacts/
+e2e/.report/
+e2e/.fixtures.json
+test-results/
+playwright-report/

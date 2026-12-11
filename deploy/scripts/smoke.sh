@@ -12,7 +12,7 @@
 #
 # 检查项（与「版本与交付」治理口径一致）：
 #   1. GET /api/v1/health                → 200 且 body.status == "ok"
-#   2. GET /api/v1/_meta/modules         → 200，模块数 == 15，loaded 全为 true
+#   2. GET /api/v1/_meta/modules         → 200，模块数 == EXPECTED_MODULES（默认 17），loaded 全为 true
 #   3. GET /                            → 200（nginx 静态站可达，SPA 入口）
 #   4. GET /api/v1/tutor/llm/models      → 200（带 token 时严格 200）
 #
@@ -37,7 +37,8 @@ set -euo pipefail
 
 API_BASE="${API_BASE:-http://127.0.0.1:8000}"
 WEB_BASE="${WEB_BASE:-http://127.0.0.1:8084}"
-EXPECTED_MODULES="${EXPECTED_MODULES:-16}"
+# 模块数随功能增长；发布前若新增了模块，请同步这里（或临时 EXPECTED_MODULES=…）。
+EXPECTED_MODULES="${EXPECTED_MODULES:-17}"
 CURL_TIMEOUT="${CURL_TIMEOUT:-10}"
 TOKEN_FILE="${TOKEN_FILE:-}"
 

@@ -13,6 +13,7 @@
 #       data/app.db.bak-<stamp>                 数据库（VACUUM INTO 一致快照）
 #       frontend/dist.old-<stamp>               前端产物目录
 #       backend.bak-<stamp>.tar.gz              代码
+#       objects.bak-<stamp>.tar.gz              附件原文（data/objects，二进制不进库）
 #       /etc/systemd/system/personal-ai-*.bak-<stamp>  unit
 #     手工造的备份也可以用，只要时间戳能对上（12 位到分钟、14 位到秒都认）。
 #
@@ -23,7 +24,8 @@
 #   * --dry-run   只解析 + 打印将执行的命令，不写文件、不 stop/start 服务；
 #   * 不加 --yes  会二次确认（非交互环境请显式 --yes）；
 #   * 恢复数据库前会 backup verify 一次，当前库/目录会留 .pre-rollback-<now> 或
-#     *.broken-<now> 安全副本，回滚本身也可再退。
+#     *.broken-<now> 安全副本，回滚本身也可再退；
+#   * 附件（data/objects）与数据库成对回滚：只退库会出现「记录在、文件没了」。
 #
 # 不硬编码任何密码/Key：数据库口令等来自 <DEPLOY_DIR>/.env。
 #
@@ -54,6 +56,7 @@ SKIP_FRONTEND=0
 SKIP_BACKEND=0
 SKIP_UNITS=0
 SKIP_SMOKE=0
+SKIP_OBJECTS=0
 
 usage() {
     sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -70,6 +73,7 @@ while [ $# -gt 0 ]; do
         --skip-frontend) SKIP_FRONTEND=1; shift ;;
         --skip-backend) SKIP_BACKEND=1; shift ;;
         --skip-units) SKIP_UNITS=1; shift ;;
+        --skip-objects) SKIP_OBJECTS=1; shift ;;
         --skip-smoke) SKIP_SMOKE=1; shift ;;
         -h|--help) usage 0 ;;
         *) echo "未知参数：$1（-h 看用法）" >&2; exit 2 ;;
@@ -141,6 +145,7 @@ latest_digits() {
         candidates "$APP_ROOT" 'backend.bak-*.tar.gz'
         candidates "$FRONTEND_DIR" 'dist.old-*'
         candidates "$SYSTEMD_DIR" 'personal-ai-*.bak-*'
+        candidates "$APP_ROOT" 'objects.bak-*.tar.gz'
     } | sort -t$'\t' -k1,1r | head -n1 | cut -f1
 }
 
@@ -159,9 +164,11 @@ log "target_stamp=$TARGET（逐类取「不晚于」它的最新产物）"
 DB_BAK=""
 BACKEND_TAR=""
 DIST_OLD=""
+OBJECTS_BAK=""
 [ "$SKIP_DB" -eq 0 ] && DB_BAK="$(resolve_artifact "$TARGET" "$DATA_DIR" 'app.db.bak-*')"
 [ "$SKIP_BACKEND" -eq 0 ] && BACKEND_TAR="$(resolve_artifact "$TARGET" "$APP_ROOT" 'backend.bak-*.tar.gz')"
 [ "$SKIP_FRONTEND" -eq 0 ] && DIST_OLD="$(resolve_artifact "$TARGET" "$FRONTEND_DIR" 'dist.old-*')"
+[ "$SKIP_OBJECTS" -eq 0 ] && OBJECTS_BAK="$(resolve_artifact "$TARGET" "$APP_ROOT" 'objects.bak-*.tar.gz')"
 
 UNIT_BAKS=()
 if [ "$SKIP_UNITS" -eq 0 ]; then
@@ -175,9 +182,10 @@ fi
 log "db        : ${DB_BAK:-<无>}"
 log "backend   : ${BACKEND_TAR:-<无>}"
 log "frontend  : ${DIST_OLD:-<无>}"
+log "objects   : ${OBJECTS_BAK:-<无>}"
 log "units     : ${#UNIT_BAKS[@]} 份${UNIT_BAKS[*]:+（${UNIT_BAKS[*]:-}）}"
 
-if [ -z "$DB_BAK" ] && [ -z "$BACKEND_TAR" ] && [ -z "$DIST_OLD" ] && [ "${#UNIT_BAKS[@]}" -eq 0 ]; then
+if [ -z "$DB_BAK" ] && [ -z "$BACKEND_TAR" ] && [ -z "$DIST_OLD" ] && [ -z "$OBJECTS_BAK" ] && [ "${#UNIT_BAKS[@]}" -eq 0 ]; then
     die "时间戳 $TARGET 下没有任何产物可恢复（检查命名是否为 *.bak-<stamp> / dist.old-<stamp>）"
 fi
 [ -x "$VENV_PY" ] || warn "venv python 不可执行：$VENV_PY（跳过库校验与 alembic current，仅做文件恢复）"
@@ -222,6 +230,18 @@ if [ -n "$DB_BAK" ]; then
     run rm -f "$DATA_DIR/app.db-wal" "$DATA_DIR/app.db-shm"
 else
     warn "跳过数据库恢复（--skip-db 或没有 app.db.bak-*）"
+fi
+
+# 附件恢复：数据库只记 storage_uri，原文在 data/objects。只恢复 DB 会得到
+# 「记录说附件在、磁盘上没有」的假恢复，所以两者必须成对回滚。
+if [ -n "$OBJECTS_BAK" ]; then
+    log "附件：$OBJECTS_BAK → $DATA_DIR/objects"
+    if [ -d "$DATA_DIR/objects" ]; then
+        run mv "$DATA_DIR/objects" "$DATA_DIR/objects.pre-rollback-$NOW"
+    fi
+    run tar -xzf "$OBJECTS_BAK" -C "$DATA_DIR"
+else
+    warn "跳过附件恢复（--skip-objects 或没有 objects.bak-*.tar.gz）"
 fi
 
 if [ -n "$DIST_OLD" ]; then

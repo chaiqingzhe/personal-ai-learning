@@ -72,7 +72,9 @@ export default defineConfig({
       },
     },
     {
-      command: `node ./node_modules/vite/bin/vite.js --port ${FRONTEND_PORT} --strictPort`,
+      // 显式绑 127.0.0.1：Vite 默认绑 ``localhost``，Linux runner 上可能只监听 ::1，
+      // 而 Playwright 用 127.0.0.1 探活 → 连接被拒 → "Timed out waiting from config.webServer"。
+      command: `node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${FRONTEND_PORT} --strictPort`,
       cwd: '.',
       url: FRONTEND_URL,
       reuseExistingServer: true,

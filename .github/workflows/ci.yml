@@ -458,8 +458,41 @@ jobs:
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
 
+      # 首跑（run #2）卡在这里：Playwright 报 "Timed out waiting 120000ms from
+      # config.webServer."，但日志里没有任何 server 输出。先用同一套 env 把两个
+      # webServer 手动拉起来并打印它们的日志，把「谁没起来」变成一步可见的事实。
+      - name: E2E preflight (webServer diagnostics)
+        working-directory: frontend
+        run: |
+          set -x
+          export APP_ENV="$APP_ENV" APP_DEV_AUTH_ENABLED="$APP_DEV_AUTH_ENABLED"
+          export APP_JWT_SECRET="$APP_JWT_SECRET"
+          export APP_DATABASE_URL="$E2E_DATABASE_URL" APP_REDIS_URL="$E2E_REDIS_URL"
+          export E2E_BACKEND_HOST=127.0.0.1 E2E_BACKEND_PORT=8001
+          (cd ../backend && .venv/bin/python -m scripts.serve_e2e > /tmp/be.log 2>&1 & echo $! > /tmp/be.pid)
+          for i in $(seq 1 45); do
+            code=$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:8001/api/v1/health || true)
+            echo "backend try $i: $code"
+            [ "$code" = "200" ] && break
+            sleep 1
+          done
+          echo '--- backend log ---'; cat /tmp/be.log || true
+          node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5174 --strictPort > /tmp/fe.log 2>&1 &
+          echo $! > /tmp/fe.pid
+          for i in $(seq 1 45); do
+            code=$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:5174/ || true)
+            echo "frontend try $i: $code"
+            [ "$code" = "200" ] && break
+            sleep 1
+          done
+          echo '--- frontend log ---'; cat /tmp/fe.log || true
+          kill $(cat /tmp/be.pid) $(cat /tmp/fe.pid) 2>/dev/null || true
+          sleep 2
+
       - name: Run E2E
         working-directory: frontend
+        env:
+          DEBUG: pw:webserver
         run: pnpm e2e
 
       - name: Upload report on failure

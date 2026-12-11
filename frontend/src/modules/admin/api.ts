@@ -141,13 +141,18 @@ export function listMembers(spaceId: string, status = 'active'): Promise<SpaceMe
   );
 }
 
-/** `InvitationOut`：token 只回传这一次，需要人工转给被邀请人。 */
+/** `InvitationOut`：token 只回传这一次，需要人工转给被邀请人。
+ *
+ * `email_sent` 表示后端是否已经把邀请链接发到了对方邮箱（配置了 SMTP 才会为
+ * true）。无论真假，`token` 都照常返回，所以「复制链接」永远是兜底路径。
+ */
 export interface Invitation {
   token: string;
   space_id: string;
   email: string;
   role: string;
   expires_at: string;
+  email_sent?: boolean;
 }
 
 /** `POST /identity/spaces/{id}/invite` —— owner/teacher（邀请 owner 需 owner）。 */

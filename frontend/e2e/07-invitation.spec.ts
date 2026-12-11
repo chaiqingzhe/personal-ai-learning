@@ -50,7 +50,10 @@ async function createSpaceAndInvite(
     headers: auth((await switched.json()).access_token as string),
   });
   expect(invited.status(), await invited.text()).toBe(201);
-  return { spaceId, spaceName, token: (await invited.json()).token as string };
+  const invitation = await invited.json();
+  // 测试环境没配 SMTP：接口必须如实回报「没发信」，前端据此提示复制链接。
+  expect(invitation.email_sent, '未配置 SMTP 时 email_sent 必须是 false').toBe(false);
+  return { spaceId, spaceName, token: invitation.token as string };
 }
 
 test('点邀请链接 → 登录 → 接受，空间立即进会话', async ({ page }) => {

@@ -168,7 +168,11 @@ function AdminSpacesContent(): ReactElement {
     try {
       const result = await inviteMember(activeId, { email, role: inviteForm.role });
       setInvitation(result);
-      toast.success(`邀请已创建：${result.email}（${spaceRoleLabel(result.role)}）。`);
+      toast.success(
+        result.email_sent
+          ? `邀请已创建，邮件已发往 ${result.email}（${spaceRoleLabel(result.role)}）。`
+          : `邀请已创建：${result.email}（${spaceRoleLabel(result.role)}），请把链接发给对方。`,
+      );
       setInviteForm((previous) => ({ ...previous, email: '' }));
       members.reload();
     } catch (error) {
@@ -632,9 +636,11 @@ function AdminSpacesContent(): ReactElement {
                 </strong>
               </p>
               <p className="muted">
-                有效期至 {formatDateTime(invitation.expires_at)}。token 只在这里显示一次，
-                请通过安全渠道发给对方；对方登录后打开下面的接受链接（需使用与邀请邮箱一致的账号）
-                即可加入空间。
+                有效期至 {formatDateTime(invitation.expires_at)}。
+                {invitation.email_sent
+                  ? `邀请邮件已发送到 ${invitation.email}；如果对方没收到（可能在垃圾箱），也可以用上面的按钮复制链接手动发给对方。`
+                  : '系统未配置邮件发送，请复制下面的接受链接，通过微信/QQ 等渠道发给对方。'}{' '}
+                token 只在这里显示一次；对方登录后打开接受链接（需使用与邀请邮箱一致的账号）即可加入空间。
               </p>
               <p className="admin-invitation__token mono">{invitation.token}</p>
               <div className="row">

@@ -47,6 +47,23 @@ class Settings(BaseSettings):
     # Process-local ``GET /v1/models`` cache TTL in seconds (0 disables caching).
     gateway_models_ttl_s: int = 60
 
+    # ------------------------------------------------------------------
+    # 邀请邮件（可选）。默认全空 = 不连 SMTP：邀请接口照常返回 token，由邀请人
+    # 自己转发链接。三要素（host/user/password）齐了才会真发信；密码必须是邮箱
+    # 服务商的「授权码」而不是登录密码（QQ 邮箱：smtp.qq.com:465 + 授权码）。
+    # 发信失败只记 warning，不影响邀请本身（见 adapters/email_sender.py）。
+    # ------------------------------------------------------------------
+    # 拼邀请链接用的前端地址（信里那句「点开下面的链接」）。生产填真实域名。
+    frontend_base_url: str = "http://127.0.0.1:5173"
+    smtp_host: str = ""
+    smtp_port: int = 465
+    smtp_user: str = ""
+    smtp_password: str = ""
+    #: 发件人地址；留空则用 smtp_user（多数邮箱要求 From 与登录账号一致）。
+    smtp_from: str = ""
+    #: 465 端口用 SSL（QQ/163 默认）；587 端口把它置 false 走 STARTTLS。
+    smtp_ssl: bool = True
+
     #: 统计标定回写开关（Wave 1 契约）：默认关闭，通过
     #: ``APP_CALIBRATION_ENABLED=true`` 显式开启。关闭时既有路径不读取
     #: ``questions.statistical_difficulty``，也不写 ``calibration_params``，

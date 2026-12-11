@@ -134,6 +134,9 @@ class InvitationOut(BaseModel):
     email: str
     role: str
     expires_at: datetime
+    #: 邮件是否真的发出去了。False = 未配置 SMTP 或发送失败，前端应提示
+    #: 「请手动复制链接转发」；token 字段在两种情况下都返回。
+    email_sent: bool = False
 
     @classmethod
     def from_record(cls, record: InvitationRecord) -> "InvitationOut":
@@ -143,6 +146,7 @@ class InvitationOut(BaseModel):
             email=record.email,
             role=record.role,
             expires_at=record.expires_at,
+            email_sent=record.email_sent,
         )
 
 

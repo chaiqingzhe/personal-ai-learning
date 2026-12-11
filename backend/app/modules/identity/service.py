@@ -13,14 +13,21 @@ import copy
 import logging
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.email_sender import (
+    EmailSender,
+    InvitationEmail,
+    build_accept_url,
+    build_email_sender,
+)
 from app.kernel.config.registry import ConfigRegistry
 from app.kernel.config.settings import Settings
 from app.kernel.contracts.context import RequestContext
@@ -100,13 +107,19 @@ class MemberRecord:
 
 @dataclass(frozen=True, slots=True)
 class InvitationRecord:
-    """邀请创建结果；``token`` 明文只在此处出现一次。"""
+    """邀请创建结果；``token`` 明文只在此处出现一次。
+
+    ``email_sent`` 表示这封邀请邮件**是否真的发出去了**：未配置 SMTP、或 SMTP
+    发送失败时都是 ``False``，此时前端照旧展示链接供人工转发（不改变邀请本身
+    的有效性）。调用方只需要看这一个布尔值决定提示文案。
+    """
 
     token: str
     space_id: UUID
     email: str
     role: str
     expires_at: datetime
+    email_sent: bool = False
 
 
 class SqlIdentityService(IdentityService):
@@ -119,6 +132,7 @@ class SqlIdentityService(IdentityService):
         settings: Settings | None = None,
         config: ConfigRegistry | None = None,
         hasher: PasswordHasher | None = None,
+        email_sender: EmailSender | None = None,
     ) -> None:
         self._db = database
         self._settings = settings or Settings()
@@ -126,6 +140,11 @@ class SqlIdentityService(IdentityService):
         self._hasher = hasher or PasswordHasher()
         self._tokens = TokenManager(self._settings)
         self._throttle = login_throttle
+        # 未注入时按 ``APP_SMTP_*`` 装配；三要素不齐会退化成 NullEmailSender，
+        # 邀请接口因此永远可用，只是 ``email_sent`` 恒为 False。
+        self._email_sender: EmailSender = email_sender or build_email_sender(
+            self._settings
+        )
         # space_id(str) -> 上次同步进 ConfigRegistry 的 section 集合
         self._synced_sections: dict[str, set[str]] = {}
 
@@ -633,13 +652,61 @@ class SqlIdentityService(IdentityService):
             logger.info(
                 "邀请已创建: space_id=%s email=%s role=%s", space_id, target_email, role
             )
-            return InvitationRecord(
+            record = InvitationRecord(
                 token=raw_token,
                 space_id=space.id,
                 email=target_email,
                 role=role,
                 expires_at=valid_until,
             )
+            space_name = space.name
+        # 发信放在会话之外：邀请先落库，邮件失败只让 email_sent=False，
+        # 不会回滚邀请，也不会让「邮箱配置坏了」变成邀请功能不可用。
+        email_sent = await self._send_invitation_email(
+            record,
+            space_name=space_name,
+            inviter_id=actor,
+        )
+        if not email_sent:
+            return record
+        return InvitationRecord(
+            token=record.token,
+            space_id=record.space_id,
+            email=record.email,
+            role=record.role,
+            expires_at=record.expires_at,
+            email_sent=True,
+        )
+
+    async def _send_invitation_email(
+        self,
+        record: InvitationRecord,
+        *,
+        space_name: str,
+        inviter_id: UUID,
+    ) -> bool:
+        """把邀请链接发到对方邮箱；未配置 SMTP 时直接返回 False（不报错）。"""
+
+        if not self._email_sender.configured:
+            return False
+        inviter: str | None = None
+        try:
+            async with self._db.session() as session:
+                user = await session.get(User, inviter_id)
+                if user is not None:
+                    inviter = user.display_name or user.email
+        except SQLAlchemyError:  # 仅影响邮件里的称呼，读不到就算了
+            logger.debug("邀请邮件：读取邀请人信息失败", exc_info=True)
+        mail = InvitationEmail(
+            to=record.email,
+            space_name=space_name,
+            role=record.role,
+            accept_url=build_accept_url(self._settings, record.token),
+            token=record.token,
+            expires_on=_format_expiry(record.expires_at),
+            inviter=inviter,
+        )
+        return await self._email_sender.send_invitation(mail)
 
     async def accept_invitation(
         self, ctx: RequestContext, token: str
@@ -1048,6 +1115,17 @@ class SqlIdentityService(IdentityService):
         if space is None or space.status != "active":
             raise NotFound("space_not_found", "空间不存在或已归档")
         return space
+
+
+def _format_expiry(expires_at: datetime) -> str:
+    """把 UTC 过期时间写成人话（北京时间）；naive 时间按 UTC 处理。"""
+
+    moment = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
+    try:
+        moment = moment.astimezone(ZoneInfo("Asia/Shanghai"))
+    except Exception:  # noqa: BLE001 - 容器里缺 tzdata 时退化为 UTC 标注
+        return f"{moment:%Y-%m-%d %H:%M} UTC"
+    return f"{moment:%Y-%m-%d %H:%M}（北京时间）"
 
 
 def _user_info(user: User) -> UserInfo:

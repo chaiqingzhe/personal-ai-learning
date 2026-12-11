@@ -1,0 +1,81 @@
+{
+  "run_at": "2026-12-11T13:41:06.414600+00:00",
+  "database": "backend\\dev.db",
+  "slice": {
+    "stage_tag": "college",
+    "limit": 500,
+    "files": [
+      "D:\\资料库\\学习资源库\\题库\\大学\\专业会计.json"
+    ],
+    "idempotency_key_sample": [
+      "cmmlu:professional_accounting:0",
+      "cmmlu:professional_accounting:1",
+      "cmmlu:professional_accounting:2"
+    ],
+    "statuses": [
+      "pending"
+    ],
+    "types": [
+      "choice"
+    ]
+  },
+  "batches": [
+    {
+      "batch": 0,
+      "created": 0,
+      "duplicate": 100,
+      "failed": 0,
+      "errors": []
+    },
+    {
+      "batch": 1,
+      "created": 0,
+      "duplicate": 100,
+      "failed": 0,
+      "errors": []
+    },
+    {
+      "batch": 2,
+      "created": 0,
+      "duplicate": 100,
+      "failed": 0,
+      "errors": []
+    },
+    {
+      "batch": 3,
+      "created": 0,
+      "duplicate": 100,
+      "failed": 0,
+      "errors": []
+    },
+    {
+      "batch": 4,
+      "created": 0,
+      "duplicate": 100,
+      "failed": 0,
+      "errors": []
+    }
+  ],
+  "first_pass": {
+    "created": 0,
+    "duplicate": 500,
+    "failed": 0
+  },
+  "replay": [
+    {
+      "batch": 0,
+      "created": 0,
+      "duplicate": 100,
+      "failed": 0
+    }
+  ],
+  "replay_totals": {
+    "created": 0,
+    "duplicate": 100,
+    "failed": 0
+  },
+  "api_visible_pending_college": 0,
+  "db_pending_college": 500,
+  "sample": [],
+  "elapsed_seconds": 0.92
+}

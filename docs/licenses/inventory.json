@@ -9,6 +9,56 @@
   ],
   "packages": [
     {
+      "name": "aiosqlite",
+      "version": "0.22.1",
+      "license": "MIT",
+      "source": "backend/pyproject.toml",
+      "scope": "backend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：backend/.venv/Lib/site-packages/aiosqlite-0.22.1.dist-info/licenses/",
+      "notes": "版本取自 backend/uv.lock；测试与本地 SQLite 使用。"
+    },
+    {
+      "name": "alembic",
+      "version": "1.20.1",
+      "license": "MIT",
+      "source": "backend/pyproject.toml",
+      "scope": "backend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：backend/.venv/Lib/site-packages/alembic-1.20.1.dist-info/licenses/",
+      "notes": "版本取自 backend/uv.lock。"
+    },
+    {
+      "name": "arq",
+      "version": "0.28.0",
+      "license": "MIT",
+      "source": "backend/pyproject.toml",
+      "scope": "backend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：backend/.venv/Lib/site-packages/arq-0.28.0.dist-info/ 或 sdist 内 LICENSE",
+      "notes": "A 线资源解析队列依赖；本地解析任务走 arq worker。"
+    },
+    {
+      "name": "asyncpg",
+      "version": "0.32.0",
+      "license": "Apache-2.0",
+      "source": "backend/pyproject.toml",
+      "scope": "backend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：backend/.venv/Lib/site-packages/asyncpg-0.32.0.dist-info/licenses/",
+      "notes": "版本取自 backend/uv.lock；仅 PostgreSQL 运行时使用。"
+    },
+    {
+      "name": "bcrypt",
+      "version": "4.3.0",
+      "license": "Apache-2.0",
+      "source": "backend/pyproject.toml",
+      "scope": "backend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：backend/.venv/Lib/site-packages/bcrypt-4.3.0.dist-info/licenses/",
+      "notes": "版本取自 backend/uv.lock；pyca/bcrypt 以 Apache-2.0 发布（含 Rust 实现的 NOTICE）。"
+    },
+    {
       "name": "fastapi",
       "version": "0.165.1",
       "license": "MIT",
@@ -17,6 +67,16 @@
       "status": "已登记（原文待归档）",
       "archive": "TODO：backend/.venv/Lib/site-packages/fastapi-0.165.1.dist-info/licenses/ 或 sdist 内 LICENSE",
       "notes": "版本取自 backend/uv.lock；上游项目书 13.1 亦标注 MIT。"
+    },
+    {
+      "name": "httpx",
+      "version": "0.29.0",
+      "license": "BSD-3-Clause",
+      "source": "backend/pyproject.toml",
+      "scope": "backend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：backend/.venv/Lib/site-packages/httpx-0.29.0.dist-info/licenses/",
+      "notes": "dependency-groups.dev；TestClient 依赖。"
     },
     {
       "name": "pydantic",
@@ -39,26 +99,6 @@
       "notes": "版本取自 backend/uv.lock；与 pydantic 同一维护方，独立发布包。"
     },
     {
-      "name": "sqlalchemy",
-      "version": "2.0.58",
-      "license": "MIT",
-      "source": "backend/pyproject.toml",
-      "scope": "backend",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：backend/.venv/Lib/site-packages/sqlalchemy-2.0.58.dist-info/licenses/",
-      "notes": "版本取自 backend/uv.lock；extra [asyncio] 只引入 greenlet。"
-    },
-    {
-      "name": "alembic",
-      "version": "1.20.1",
-      "license": "MIT",
-      "source": "backend/pyproject.toml",
-      "scope": "backend",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：backend/.venv/Lib/site-packages/alembic-1.20.1.dist-info/licenses/",
-      "notes": "版本取自 backend/uv.lock。"
-    },
-    {
       "name": "pyjwt",
       "version": "2.15.1",
       "license": "MIT",
@@ -69,54 +109,14 @@
       "notes": "版本取自 backend/uv.lock；包名 PyJWT，导入名为 jwt。"
     },
     {
-      "name": "bcrypt",
-      "version": "4.3.0",
-      "license": "Apache-2.0",
-      "source": "backend/pyproject.toml",
-      "scope": "backend",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：backend/.venv/Lib/site-packages/bcrypt-4.3.0.dist-info/licenses/",
-      "notes": "版本取自 backend/uv.lock；pyca/bcrypt 以 Apache-2.0 发布（含 Rust 实现的 NOTICE）。"
-    },
-    {
-      "name": "asyncpg",
-      "version": "0.32.0",
-      "license": "Apache-2.0",
-      "source": "backend/pyproject.toml",
-      "scope": "backend",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：backend/.venv/Lib/site-packages/asyncpg-0.32.0.dist-info/licenses/",
-      "notes": "版本取自 backend/uv.lock；仅 PostgreSQL 运行时使用。"
-    },
-    {
-      "name": "aiosqlite",
-      "version": "0.22.1",
-      "license": "MIT",
-      "source": "backend/pyproject.toml",
-      "scope": "backend",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：backend/.venv/Lib/site-packages/aiosqlite-0.22.1.dist-info/licenses/",
-      "notes": "版本取自 backend/uv.lock；测试与本地 SQLite 使用。"
-    },
-    {
-      "name": "uvicorn",
-      "version": "0.55.0",
+      "name": "pypdf",
+      "version": "5.1.0",
       "license": "BSD-3-Clause",
       "source": "backend/pyproject.toml",
       "scope": "backend",
       "status": "已登记（原文待归档）",
-      "archive": "TODO：backend/.venv/Lib/site-packages/uvicorn-0.55.0.dist-info/licenses/",
-      "notes": "版本取自 backend/uv.lock；extra [standard] 会带入 uvloop/httptools/websockets 等间接依赖，本清单只覆盖直接依赖。"
-    },
-    {
-      "name": "redis",
-      "version": "6.4.0",
-      "license": "MIT",
-      "source": "backend/pyproject.toml",
-      "scope": "backend",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：backend/.venv/Lib/site-packages/redis-6.4.0.dist-info/licenses/",
-      "notes": "redis-py 客户端；运行时缺失会降级为 InMemoryKV，不影响导入。"
+      "archive": "TODO：backend/.venv/Lib/site-packages/pypdf-5.1.0.dist-info/licenses/",
+      "notes": "2026-12-06 新增，本地 PDF 解析（local_document）。选它而非 PyMuPDF：AGPL 与本项目分发方式冲突。"
     },
     {
       "name": "pytest",
@@ -139,44 +139,64 @@
       "notes": "dependency-groups.dev；仅开发/CI。"
     },
     {
-      "name": "httpx",
-      "version": "0.29.0",
+      "name": "python-docx",
+      "version": "1.1.2",
+      "license": "MIT",
+      "source": "backend/pyproject.toml",
+      "scope": "backend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：backend/.venv/Lib/site-packages/python_docx-1.1.2.dist-info/licenses/",
+      "notes": "2026-12-06 新增，本地 DOCX 结构解析（local_document）。"
+    },
+    {
+      "name": "rapidfuzz",
+      "version": "3.14.7",
+      "license": "MIT",
+      "source": "backend/pyproject.toml",
+      "scope": "backend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：backend/.venv/Lib/site-packages/rapidfuzz-3.14.7.dist-info/licenses/",
+      "notes": "A 线知识点名称模糊匹配；METADATA 的 License-Expression 为 MIT。"
+    },
+    {
+      "name": "redis",
+      "version": "6.4.0",
+      "license": "MIT",
+      "source": "backend/pyproject.toml",
+      "scope": "backend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：backend/.venv/Lib/site-packages/redis-6.4.0.dist-info/licenses/",
+      "notes": "redis-py 客户端；运行时缺失会降级为 InMemoryKV，不影响导入。"
+    },
+    {
+      "name": "sqlalchemy",
+      "version": "2.0.58",
+      "license": "MIT",
+      "source": "backend/pyproject.toml",
+      "scope": "backend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：backend/.venv/Lib/site-packages/sqlalchemy-2.0.58.dist-info/licenses/",
+      "notes": "版本取自 backend/uv.lock；extra [asyncio] 只引入 greenlet。"
+    },
+    {
+      "name": "sympy",
+      "version": "1.14.0",
       "license": "BSD-3-Clause",
       "source": "backend/pyproject.toml",
       "scope": "backend",
       "status": "已登记（原文待归档）",
-      "archive": "TODO：backend/.venv/Lib/site-packages/httpx-0.29.0.dist-info/licenses/",
-      "notes": "dependency-groups.dev；TestClient 依赖。"
+      "archive": "TODO：backend/.venv/Lib/site-packages/sympy-1.14.0.dist-info/licenses/",
+      "notes": "A 线判分器符号等价判定（数学题作答等价性）。"
     },
     {
-      "name": "react",
-      "version": "18.3.1",
-      "license": "MIT",
-      "source": "frontend/package.json",
-      "scope": "frontend",
+      "name": "uvicorn",
+      "version": "0.55.0",
+      "license": "BSD-3-Clause",
+      "source": "backend/pyproject.toml",
+      "scope": "backend",
       "status": "已登记（原文待归档）",
-      "archive": "TODO：frontend/node_modules/react/LICENSE（已存在，未归档）",
-      "notes": "版本取自 frontend/pnpm-lock.yaml。"
-    },
-    {
-      "name": "react-dom",
-      "version": "18.3.1",
-      "license": "MIT",
-      "source": "frontend/package.json",
-      "scope": "frontend",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：frontend/node_modules/react-dom/LICENSE（已存在，未归档）",
-      "notes": "版本取自 frontend/pnpm-lock.yaml。"
-    },
-    {
-      "name": "react-router-dom",
-      "version": "6.30.6",
-      "license": "MIT",
-      "source": "frontend/package.json",
-      "scope": "frontend",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：frontend/node_modules/react-router-dom/LICENSE.md（已存在，未归档）",
-      "notes": "版本取自 frontend/pnpm-lock.yaml；node_modules 内 LICENSE.md 为原文。"
+      "archive": "TODO：backend/.venv/Lib/site-packages/uvicorn-0.55.0.dist-info/licenses/",
+      "notes": "版本取自 backend/uv.lock；extra [standard] 会带入 uvloop/httptools/websockets 等间接依赖，本清单只覆盖直接依赖。"
     },
     {
       "name": "@types/react",
@@ -209,6 +229,36 @@
       "notes": "devDependencies；版本取自 frontend/pnpm-lock.yaml。"
     },
     {
+      "name": "react",
+      "version": "18.3.1",
+      "license": "MIT",
+      "source": "frontend/package.json",
+      "scope": "frontend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：frontend/node_modules/react/LICENSE（已存在，未归档）",
+      "notes": "版本取自 frontend/pnpm-lock.yaml。"
+    },
+    {
+      "name": "react-dom",
+      "version": "18.3.1",
+      "license": "MIT",
+      "source": "frontend/package.json",
+      "scope": "frontend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：frontend/node_modules/react-dom/LICENSE（已存在，未归档）",
+      "notes": "版本取自 frontend/pnpm-lock.yaml。"
+    },
+    {
+      "name": "react-router-dom",
+      "version": "6.30.6",
+      "license": "MIT",
+      "source": "frontend/package.json",
+      "scope": "frontend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：frontend/node_modules/react-router-dom/LICENSE.md（已存在，未归档）",
+      "notes": "版本取自 frontend/pnpm-lock.yaml；node_modules 内 LICENSE.md 为原文。"
+    },
+    {
       "name": "typescript",
       "version": "5.7.2",
       "license": "Apache-2.0",
@@ -239,36 +289,6 @@
       "notes": "devDependencies；版本取自 frontend/pnpm-lock.yaml；本地 LICENSE.md 与 package.json 均标 MIT。"
     },
     {
-      "name": "pybkt",
-      "version": ">=1.5,<2（uv.lock 未收录）",
-      "license": "MIT",
-      "source": "backend/requirements-eval.txt",
-      "scope": "optional",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：离线评估 venv 内 pybkt-*.dist-info/licenses/，或 sdist 内 LICENSE（首次 import 前）",
-      "notes": "项目书 13.1 与 requirements-eval.txt 注释均标注 MIT；V1 不安装、仅接口探测。"
-    },
-    {
-      "name": "py-irt",
-      "version": ">=0.4,<1（uv.lock 未收录）",
-      "license": "MIT",
-      "source": "backend/requirements-eval.txt",
-      "scope": "optional",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：离线评估 venv 内 py_irt-*.dist-info/licenses/（首次 import 前）",
-      "notes": "docs/integrations/offline_evaluation.md §7.1 列 MIT；上游包名 py-irt / 导入名 py_irt。"
-    },
-    {
-      "name": "pyedmine",
-      "version": "git+https://github.com/bigdata-ustc/EduKTM.git@v1.0.0（uv.lock 未收录）",
-      "license": "UNKNOWN",
-      "source": "backend/requirements-eval.txt",
-      "scope": "optional",
-      "status": "未核实（阻断 --include-optional）",
-      "archive": "TODO：先归档 EduKTM@v1.0.0 仓库根 LICENSE 原文，再登记 SPDX 名称；务必 git 固定 tag 后核对",
-      "notes": "资料冲突：项目书 v2.1 称仓库标注 Apache-2.0，但 docs/integrations/offline_evaluation.md §7.2 明确『未核实』。按 UNKNOWN 处理，归档前只允许离线研究，不得进生产。"
-    },
-    {
       "name": "fsrs",
       "version": ">=6.0,<7.0（uv.lock 未收录）",
       "license": "MIT",
@@ -289,14 +309,14 @@
       "notes": "依赖 torch；docs/integrations/fsrs_poc.md §10 标注 BSD-3-Clause（上游声明待核对）。"
     },
     {
-      "name": "torch",
-      "version": ">=2.3,<3.0（uv.lock 未收录）",
+      "name": "numpy",
+      "version": ">=1.26,<3.0（uv.lock 未收录）",
       "license": "BSD-3-Clause",
       "source": "backend/requirements-offline.txt",
       "scope": "optional",
       "status": "已登记（原文待归档）",
-      "archive": "TODO：离线 venv 内 torch-*.dist-info/licenses/（wheel 体积大，只归档 LICENSE 与 NOTICE）",
-      "notes": "硬约束：不得进生产镜像；docs/integrations/fsrs_poc.md §10 标注 BSD-3-Clause。"
+      "archive": "TODO：离线 venv 内 numpy-*.dist-info/licenses/",
+      "notes": "fsrs-optimizer/pandas 的间接依赖。"
     },
     {
       "name": "pandas",
@@ -309,34 +329,44 @@
       "notes": "fsrs-optimizer 的间接依赖，为避免离线解析失败显式钉住。"
     },
     {
-      "name": "numpy",
-      "version": ">=1.26,<3.0（uv.lock 未收录）",
+      "name": "py-irt",
+      "version": ">=0.4,<1（uv.lock 未收录）",
+      "license": "MIT",
+      "source": "backend/requirements-eval.txt",
+      "scope": "optional",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：离线评估 venv 内 py_irt-*.dist-info/licenses/（首次 import 前）",
+      "notes": "docs/integrations/offline_evaluation.md §7.1 列 MIT；上游包名 py-irt / 导入名 py_irt。"
+    },
+    {
+      "name": "pybkt",
+      "version": ">=1.5,<2（uv.lock 未收录）",
+      "license": "MIT",
+      "source": "backend/requirements-eval.txt",
+      "scope": "optional",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：离线评估 venv 内 pybkt-*.dist-info/licenses/，或 sdist 内 LICENSE（首次 import 前）",
+      "notes": "项目书 13.1 与 requirements-eval.txt 注释均标注 MIT；V1 不安装、仅接口探测。"
+    },
+    {
+      "name": "pyedmine",
+      "version": "git+https://github.com/bigdata-ustc/EduKTM.git@v1.0.0（uv.lock 未收录）",
+      "license": "UNKNOWN",
+      "source": "backend/requirements-eval.txt",
+      "scope": "optional",
+      "status": "未核实（阻断 --include-optional）",
+      "archive": "TODO：先归档 EduKTM@v1.0.0 仓库根 LICENSE 原文，再登记 SPDX 名称；务必 git 固定 tag 后核对",
+      "notes": "资料冲突：项目书 v2.1 称仓库标注 Apache-2.0，但 docs/integrations/offline_evaluation.md §7.2 明确『未核实』。按 UNKNOWN 处理，归档前只允许离线研究，不得进生产。"
+    },
+    {
+      "name": "torch",
+      "version": ">=2.3,<3.0（uv.lock 未收录）",
       "license": "BSD-3-Clause",
       "source": "backend/requirements-offline.txt",
       "scope": "optional",
       "status": "已登记（原文待归档）",
-      "archive": "TODO：离线 venv 内 numpy-*.dist-info/licenses/",
-      "notes": "fsrs-optimizer/pandas 的间接依赖。"
-    },
-    {
-      "name": "pypdf",
-      "version": "5.1.0",
-      "license": "BSD-3-Clause",
-      "source": "backend/pyproject.toml",
-      "scope": "backend",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：backend/.venv/Lib/site-packages/pypdf-5.1.0.dist-info/licenses/",
-      "notes": "2026-12-06 新增，本地 PDF 解析（local_document）。选它而非 PyMuPDF：AGPL 与本项目分发方式冲突。"
-    },
-    {
-      "name": "python-docx",
-      "version": "1.1.2",
-      "license": "MIT",
-      "source": "backend/pyproject.toml",
-      "scope": "backend",
-      "status": "已登记（原文待归档）",
-      "archive": "TODO：backend/.venv/Lib/site-packages/python_docx-1.1.2.dist-info/licenses/",
-      "notes": "2026-12-06 新增，本地 DOCX 结构解析（local_document）。"
+      "archive": "TODO：离线 venv 内 torch-*.dist-info/licenses/（wheel 体积大，只归档 LICENSE 与 NOTICE）",
+      "notes": "硬约束：不得进生产镜像；docs/integrations/fsrs_poc.md §10 标注 BSD-3-Clause。"
     }
   ]
 }

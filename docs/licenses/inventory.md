@@ -16,10 +16,10 @@
 
 | 范围 | 数量 | 门禁口径 |
 | --- | --- | --- |
-| 后端 | 16 | 默认检查 |
+| 后端 | 19 | 默认检查 |
 | 前端 | 9 | 默认检查 |
 | 可选离线/评估 | 8 | 仅 `--include-optional` |
-| 合计 | 33 | — |
+| 合计 | 36 | — |
 
 ## 后端（backend/pyproject.toml）
 
@@ -27,6 +27,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `aiosqlite` | 0.22.1 | MIT | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/aiosqlite-0.22.1.dist-info/licenses/ |
 | `alembic` | 1.20.1 | MIT | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/alembic-1.20.1.dist-info/licenses/ |
+| `arq` | 0.28.0 | MIT | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/arq-0.28.0.dist-info/ 或 sdist 内 LICENSE |
 | `asyncpg` | 0.32.0 | Apache-2.0 | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/asyncpg-0.32.0.dist-info/licenses/ |
 | `bcrypt` | 4.3.0 | Apache-2.0 | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/bcrypt-4.3.0.dist-info/licenses/ |
 | `fastapi` | 0.165.1 | MIT | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/fastapi-0.165.1.dist-info/licenses/ 或 sdist 内 LICENSE |
@@ -38,8 +39,10 @@
 | `pytest` | 8.4.2 | MIT | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/pytest-8.4.2.dist-info/licenses/ |
 | `pytest-asyncio` | 0.26.0 | Apache-2.0 | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/pytest_asyncio-0.26.0.dist-info/licenses/ |
 | `python-docx` | 1.1.2 | MIT | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/python_docx-1.1.2.dist-info/licenses/ |
+| `rapidfuzz` | 3.14.7 | MIT | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/rapidfuzz-3.14.7.dist-info/licenses/ |
 | `redis` | 6.4.0 | MIT | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/redis-6.4.0.dist-info/licenses/ |
 | `sqlalchemy` | 2.0.58 | MIT | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/sqlalchemy-2.0.58.dist-info/licenses/ |
+| `sympy` | 1.14.0 | BSD-3-Clause | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/sympy-1.14.0.dist-info/licenses/ |
 | `uvicorn` | 0.55.0 | BSD-3-Clause | backend/pyproject.toml | 已登记（原文待归档） | TODO：backend/.venv/Lib/site-packages/uvicorn-0.55.0.dist-info/licenses/ |
 
 ## 前端（frontend/package.json）

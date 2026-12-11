@@ -17,15 +17,18 @@ import { LoadingBlock } from '../../kernel/ui/Loading';
 import { useToast } from '../../kernel/ui/Toast';
 import {
   createTopic,
+  fetchCourseNext,
   fetchStudyPath,
   generateOutline,
   listTopics,
   materializeTopic,
+  type CourseNext,
   type CurriculumTopic,
   type Outline,
   type StudyPath,
 } from './api';
 import { handoffFor, masteryHint, startButtonLabel, stepLocator } from './path';
+import CourseResumePanel from './ResumePanel';
 import './curriculum.css';
 
 /**
@@ -62,6 +65,8 @@ export default function CurriculumPage(): ReactElement {
   const [active, setActive] = useState<CurriculumTopic | null>(null);
   const [outline, setOutline] = useState<Outline | null>(null);
   const [path, setPath] = useState<StudyPath | null>(null);
+  // Z2/Z7：上次学到哪 + 材料定位 + 缺题原因，一次请求拿全，避免多处口径不一。
+  const [next, setNext] = useState<CourseNext | null>(null);
   // 读不到主题列表时必须显式报错，不能落到「还没有学习主题」——那是在假装从零开始。
   const [listError, setListError] = useState<ApiError | null>(null);
 
@@ -154,12 +159,19 @@ export default function CurriculumPage(): ReactElement {
   const onShowPath = async (topic: CurriculumTopic): Promise<void> => {
     setBusy('path');
     try {
-      setPath(await fetchStudyPath(topic.id));
+      const [result, nextStep] = await Promise.all([
+        fetchStudyPath(topic.id),
+        // 课程页的「继续上次」与材料定位都来自 next；它失败不应让整页路径消失。
+        fetchCourseNext(topic.id).catch(() => null),
+      ]);
+      setPath(result);
+      setNext(nextStep);
       // 起点按钮要带课程标题，先把当前主题记下来。
       setActive(topic);
     } catch (error) {
       // 别把上一个主题的路径留在面板上，让人以为它是刚点的这门课。
       setPath(null);
+      setNext(null);
       toast.error(errorMessage(error));
     } finally {
       setBusy(null);
@@ -175,6 +187,21 @@ export default function CurriculumPage(): ReactElement {
     }
     // 只做路由交接，会话由 tutor 侧创建（它负责 recent-session 记账）。
     navigate('/tutor', { state: handoff });
+  };
+
+  /** Z2：回到本人上次学的节点；读不到节点时直接回到那次会话。 */
+  const onResume = (): void => {
+    const resume = next?.resume;
+    if (!resume) return;
+    const node = path?.nodes.find((item) => item.code === resume.code);
+    if (node && active) {
+      const handoff = handoffFor(active.title, resume.position, node);
+      if (handoff) {
+        navigate('/tutor', { state: handoff });
+        return;
+      }
+    }
+    navigate(`/tutor/${resume.session_id}`);
   };
 
   return (
@@ -323,6 +350,7 @@ export default function CurriculumPage(): ReactElement {
           <h2>
             学习顺序{active ? ` · ${active.title}` : ''}（共 {path.total} 步）
           </h2>
+          <CourseResumePanel next={next} onResume={onResume} />
           {masteryHint(path) ? (
             <p className="curriculum__hint">{masteryHint(path)}</p>
           ) : null}
@@ -331,9 +359,12 @@ export default function CurriculumPage(): ReactElement {
               // 全部掌握时没有「起点」，但每节都可复习——不让用户无路可走。
               const allMastered = path.start_code === null;
               const isStart = node.code === path.start_code;
+              const next = path.nodes[index + 1] ?? null;
+              const noQuestions = node.question_count === 0;
               return (
                 <li
                   key={node.code}
+                  id={`node-${node.code}`}
                   className={isStart ? 'curriculum__path-item curriculum__path-item--start' : 'curriculum__path-item'}
                 >
                   <span className="curriculum__step">{index + 1}</span>
@@ -350,6 +381,18 @@ export default function CurriculumPage(): ReactElement {
                         已掌握
                       </span>
                     </>
+                  ) : null}
+                  {noQuestions ? (
+                    <p className="curriculum__gap">
+                      <span className="badge badge--sm badge--amber">暂无配套题</span>
+                      {next ? (
+                        <a className="curriculum__gap-link" href={`#node-${next.code}`}>
+                          跳到下一节「{next.name}」
+                        </a>
+                      ) : (
+                        <span className="muted">这是最后一节；可以先复习前面的节点，题目补齐后会出现在这里。</span>
+                      )}
+                    </p>
                   ) : null}
                   {isStart || allMastered ? (
                     <button

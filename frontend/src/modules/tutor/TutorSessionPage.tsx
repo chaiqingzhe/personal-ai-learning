@@ -591,7 +591,9 @@ function SessionRunner({ sessionId }: { sessionId: string }): ReactElement {
             策略 <strong>{policyLabel(session.policy)}</strong> · 解析{' '}
             {solutionViewLabel(session.solution_view)} · 会话{' '}
             <code>{session.session_id.slice(0, 8)}</code>
-            {session.question_id ? (
+            {session.content_kind === 'micro_lesson' ? (
+              ' · 微课（节点讲解，没有题目，不消耗提示阶梯）'
+            ) : session.question_id ? (
               <>
                 {' · '}
                 <Link to={`/questions/${session.question_id}`}>查看题目详情</Link>
@@ -608,6 +610,11 @@ function SessionRunner({ sessionId }: { sessionId: string }): ReactElement {
           >
             {hintLevelLabel(session.current_hint_level)}
           </span>
+          {session.content_kind !== 'free' ? (
+            <span className="badge badge--outline">
+              {session.content_kind === 'micro_lesson' ? '微课' : '题目提示'}
+            </span>
+          ) : null}
           <span className="badge badge--outline">{sessionStatusLabel(session.status)}</span>
           <button
             type="button"

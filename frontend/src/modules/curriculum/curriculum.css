@@ -196,3 +196,50 @@
   gap: 0.5rem;
   font-size: 0.9rem;
 }
+
+/* Z7：缺题节点的占位出口——明确说「没有题」，并给可点的下一步。 */
+.curriculum__gap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0 0;
+}
+
+.curriculum__gap-link {
+  font-size: 13px;
+}
+
+/* Z2：继续上次——来自持久化会话，不是浏览器记忆。 */
+.curriculum__resume {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  margin: 10px 0;
+  border: 1px solid var(--border, #d0d7de);
+  border-radius: 8px;
+  background: var(--surface-alt, #f6f8fa);
+}
+
+.curriculum__resume p {
+  margin: 0;
+}
+
+/* Z7：配套材料的可验证位置（只读材料页）。 */
+.curriculum__materials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+
+.curriculum__material-link {
+  padding: 2px 8px;
+  border: 1px solid var(--border, #d0d7de);
+  border-radius: 999px;
+}

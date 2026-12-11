@@ -384,3 +384,13 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* Z7：材料定位卡片里的片段正文；保留换行，长行可横向滚动。 */
+.lib-chunk__content {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 360px;
+  overflow: auto;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+}

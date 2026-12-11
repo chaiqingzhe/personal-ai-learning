@@ -17,9 +17,9 @@
 | 范围 | 数量 | 门禁口径 |
 | --- | --- | --- |
 | 后端 | 19 | 默认检查 |
-| 前端 | 9 | 默认检查 |
+| 前端 | 10 | 默认检查 |
 | 可选离线/评估 | 8 | 仅 `--include-optional` |
-| 合计 | 36 | — |
+| 合计 | 37 | — |
 
 ## 后端（backend/pyproject.toml）
 
@@ -49,6 +49,7 @@
 
 | 包名 | 版本 | 许可证 | 来源 | 状态 | LICENSE 原文 / 获取方式 |
 | --- | --- | --- | --- | --- | --- |
+| `@playwright/test` | 1.65.2 | Apache-2.0 | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/@playwright/test/LICENSE（Apache-2.0，已存在，未归档） |
 | `@types/react` | 18.3.32 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/@types/react/LICENSE（DefinitelyTyped，已存在，未归档） |
 | `@types/react-dom` | 18.3.1 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/@types/react-dom/LICENSE（已存在，未归档） |
 | `@vitejs/plugin-react` | 4.3.4 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/@vitejs/plugin-react/LICENSE（已存在，未归档） |

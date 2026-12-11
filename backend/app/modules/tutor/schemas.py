@@ -120,6 +120,9 @@ class SessionResponse(BaseModel):
     material: SessionMaterial | None = None
     # B3 验收 1：从课程节点进来时挂上的知识节点。
     node_id: UUID | None = None
+    #: B3「区分微课和题目提示」：question_hint=按题给出的阶梯提示；
+    #: micro_lesson=节点级微课（无题，讲这一节）；free=自由提问。
+    content_kind: str = "free"
     created_at: datetime | None = None
     updated_at: datetime | None = None
 

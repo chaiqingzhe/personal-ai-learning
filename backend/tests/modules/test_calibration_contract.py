@@ -99,6 +99,20 @@ def _alembic_version(path: Path) -> str:
         ).fetchone()[0]
 
 
+def _alembic_versions(path: Path) -> set[str]:
+    """读出全部 current revision。
+
+    017 是 merge revision（``016_merge_memory_cognitive`` + ``013_tutor_session_node``）。
+    从 017 降到 009 时，alembic 只沿 009 所在那条支路回溯，另一条支路的
+    ``013_tutor_session_node`` 仍留在 ``alembic_version`` 里，所以降级后版本表
+    可能有两行——这是合并拓扑下的正确结果，不能只读一行（行序不保证）。
+    """
+
+    with sqlite3.connect(path) as connection:
+        rows = connection.execute("SELECT version_num FROM alembic_version").fetchall()
+    return {row[0] for row in rows}
+
+
 # --------------------------------------------------------------- 列契约 / ORM
 def test_calibration_columns_exist_with_expected_nullability() -> None:
     table = CalibrationParam.__table__
@@ -244,13 +258,15 @@ def test_migration_upgrade_then_downgrade_preserves_legacy_rows(
     assert statistical is None
 
     _run_alembic(database_url, "downgrade", PARENT_REVISION)
-    # 011 合并后存在两个 009 sibling head：``010_calibration_params`` 的上游是
-    # ``009_shadow_predictions``，另一条线是 ``009_tutor_turn_index_unique``。
-    # 从 011 降到 PARENT_REVISION 只会回退 010 这支，版本表仍停在同级 sibling
-    # head 是合并拓扑下的正确结果，不能只认单个 revision。
-    assert _alembic_version(db_path) in {
+    # 从 017 merge revision 降到 PARENT_REVISION 时，alembic 把 calibration 这条支路
+    # （010_calibration_params ← 009_shadow_predictions）回退掉；另一条支路
+    # ``009_tutor_turn_index_unique`` / ``013_tutor_session_node`` 不会被回退，
+    # 会作为额外 current revision 留在版本表里。这里只要求版本集合落在预期集合内，
+    # 真正的契约由下面的列/表断言保证。
+    assert _alembic_versions(db_path) <= {
         PARENT_REVISION,
         "009_tutor_turn_index_unique",
+        "013_tutor_session_node",
     }
     assert "statistical_difficulty" not in _columns(db_path, "questions")
     assert not _table_exists(db_path, "calibration_params")

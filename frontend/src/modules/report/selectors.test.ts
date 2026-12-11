@@ -37,6 +37,7 @@ describe('fixture 形状：照抄后端而不是照抄想象', () => {
 
   it('weak_points 元素字段 = GrowthWeakPoint（无 title 之类自造字段）', () => {
     expect(Object.keys(GROWTH_WEEK_WITH_DATA.weak_points[0]).sort()).toEqual([
+      'attempts',
       'independent_sample_count',
       'knowledge_point_id',
       'mastery_level',

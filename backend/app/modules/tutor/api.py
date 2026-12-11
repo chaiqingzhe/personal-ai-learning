@@ -267,6 +267,20 @@ def _as_float(value: Any) -> float | None:
         return None
 
 
+def _content_kind(question_id: UUID | None, node_id: UUID | None) -> str:
+    """微课 vs 题目提示：有题=按题提示；无题但有节点=节点微课；都没有=自由提问。
+
+    不新造存储字段：``question_id`` / ``node_id`` 已经是会话的事实来源，派生
+    只在读路径做，历史会话也自动带上正确口径。
+    """
+
+    if question_id is not None:
+        return "question_hint"
+    if node_id is not None:
+        return "micro_lesson"
+    return "free"
+
+
 def _session_response(view: TutorSessionView) -> SessionResponse:
     return SessionResponse(
         session_id=view.session_id,
@@ -290,6 +304,7 @@ def _session_response(view: TutorSessionView) -> SessionResponse:
         selection_reason=view.selection_reason,
         material=SessionMaterial.model_validate(view.material) if view.material else None,
         node_id=view.node_id,
+        content_kind=_content_kind(view.question_id, view.node_id),
         created_at=view.created_at,
         updated_at=view.updated_at,
     )

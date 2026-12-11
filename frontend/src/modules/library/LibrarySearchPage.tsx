@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 
 import type { ApiError } from '../../kernel/api/client';
 import { useAuth } from '../../kernel/auth/useAuth';
@@ -9,7 +9,7 @@ import { EmptyState } from '../../kernel/ui/EmptyState';
 import { ErrorState } from '../../kernel/ui/ErrorState';
 import { LoadingBlock } from '../../kernel/ui/Loading';
 import { useToast } from '../../kernel/ui/Toast';
-import { listDocuments, searchChunks } from './api';
+import { getChunk, listDocuments, searchChunks } from './api';
 import type { SearchResponse } from './api';
 import { asApiError, errorMessage } from './errors';
 import { previewText, routeLabel, routeTone, shortId } from './format';
@@ -37,6 +37,15 @@ export default function LibrarySearchPage(): ReactElement {
   const parsedCount = (documents.data?.items ?? []).filter(
     (item) => item.status === 'parsed',
   ).length;
+
+  // Z7：从课程/导师「跳到材料位置」→ /library/search?chunk=<id>。
+  // 这里只读该片段并原样显示（含页号/bbox/精度），不重排、不截断正文。
+  const [params, setParams] = useSearchParams();
+  const targetChunkId = params.get('chunk');
+  const location = useAsyncData(
+    () => (targetChunkId ? getChunk(targetChunkId) : Promise.resolve(null)),
+    [targetChunkId, currentSpaceId],
+  );
 
   const [keyword, setKeyword] = useState('');
   const [topK, setTopK] = useState<number>(20);
@@ -147,6 +156,47 @@ export default function LibrarySearchPage(): ReactElement {
           {searching ? '检索中…' : '检索'}
         </button>
       </form>
+
+      {targetChunkId ? (
+        <section className="card" aria-label="材料位置">
+          <div className="card__header">
+            <h2 className="card__title">材料位置</h2>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                next.delete('chunk');
+                setParams(next, { replace: true });
+              }}
+            >
+              关闭
+            </button>
+          </div>
+          {location.loading ? <LoadingBlock label="加载材料片段…" /> : null}
+          {!location.loading && location.error ? (
+            <ErrorState
+              error={location.error}
+              title="材料片段加载失败"
+              onRetry={location.reload}
+              hint="片段可能已被重新解析替换；href 指向的是当时的 chunk id，不是可猜的页号。"
+            />
+          ) : null}
+          {!location.loading && location.data ? (
+            <>
+              <p className="card__subtitle">
+                {location.data.document_title ?? '未命名文档'} ·{' '}
+                {location.data.source_page !== null ? `第 ${location.data.source_page} 页` : '无页号'} ·{' '}
+                定位精度 {location.data.locator_precision ?? '无'}
+                {location.data.source_bbox
+                  ? ` · bbox ${location.data.source_bbox.map((n) => n.toFixed(3)).join(', ')}`
+                  : ''}
+              </p>
+              <pre className="lib-chunk__content">{location.data.content}</pre>
+            </>
+          ) : null}
+        </section>
+      ) : null}
 
       {documents.loading ? <LoadingBlock label="加载文档清单…" /> : null}
 

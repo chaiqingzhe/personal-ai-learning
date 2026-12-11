@@ -475,6 +475,44 @@ def test_repeated_request_is_stable(env: Env) -> None:
     assert first.json() == second.json()
 
 
+def test_sources_carry_a_clickable_href(env: Env) -> None:
+    """Z7：材料要能「跳到可验证位置」，href 必须落在已知的只读页上。"""
+
+    body = _next(env.client, env.alice_headers, env.topic_id).json()
+    assert body["sources"], body
+    source = body["sources"][0]
+    assert source["href"] == f"/library/search?chunk={source['chunk_id']}"
+
+
+def test_chunk_detail_serves_the_verifiable_location(env: Env) -> None:
+    """Z7：href 的目的页要有真实数据（标题/页号/bbox/精度），且空间隔离。"""
+
+    body = _next(env.client, env.alice_headers, env.topic_id).json()
+    chunk_id = body["sources"][0]["chunk_id"]
+
+    response = env.client.get(
+        f"/api/v1/ingestion/chunks/{chunk_id}", headers=env.alice_headers
+    )
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    assert detail["chunk_id"] == chunk_id
+    assert detail["document_title"] == "教材.pdf"
+    assert detail["content"] == "知识点 b 的教材正文"
+    assert detail["source_page"] == 12
+    assert detail["source_bbox"] == [0.1, 0.2, 0.3, 0.4]
+    assert detail["locator_precision"] == "bbox"
+
+    # 别的空间读不到（不区分「不存在」与「不是你的」，避免探测）。
+    outsider = env.client.get(
+        f"/api/v1/ingestion/chunks/{chunk_id}", headers=env.outsider_headers
+    )
+    assert outsider.status_code == 404
+    missing = env.client.get(
+        f"/api/v1/ingestion/chunks/{uuid4()}", headers=env.alice_headers
+    )
+    assert missing.status_code == 404
+
+
 def test_questions_have_no_answer_and_sources_carry_provenance(env: Env) -> None:
     body = _next(env.client, env.alice_headers, env.topic_id).json()
     assert [item["question_id"] for item in body["questions"]] == [str(env.question_b)]
@@ -580,3 +618,143 @@ def test_fallback_questions_require_published_and_non_personal(env: Env) -> None
     assert [item["question_id"] for item in third["questions"]] == [
         str(published_space.id)
     ]
+
+def _seed_session(
+    app,
+    *,
+    space_id: UUID,
+    user_id: UUID,
+    node_id: UUID,
+    updated_at: datetime | None = None,
+) -> UUID:
+    """落一条 tutor 会话（只关心 Z2 用的 node_id / updated_at）。"""
+
+    from app.modules.tutor.models import TutorSession
+
+    session_id = uuid4()
+
+    async def run() -> None:
+        async with app.state.db.session() as session:
+            session.add(
+                TutorSession(
+                    id=session_id,
+                    space_id=space_id,
+                    user_id=user_id,
+                    policy="socratic",
+                    node_id=node_id,
+                    updated_at=updated_at or datetime.now(UTC),
+                )
+            )
+            await session.commit()
+
+    asyncio.run(run())
+    return session_id
+
+
+def test_resume_returns_last_studied_node(env: Env) -> None:
+    """Z2：没有掌握证据时也该恢复「上次学到的节点」，而不是每次都从头。"""
+
+    before = _next(env.client, env.bob_headers, env.topic_id).json()
+    assert before["resume"] is None
+    assert before["progress"]["resumed"] is False
+
+    session_id = _seed_session(
+        env.app,
+        space_id=env.space_id,
+        user_id=env.bob,
+        node_id=env.node_b,
+    )
+
+    after = _next(env.client, env.bob_headers, env.topic_id).json()
+    assert after["resume"] is not None
+    assert after["resume"]["code"] == "b"
+    assert after["resume"]["name"] == "进阶节点"
+    assert after["resume"]["position"] == 2
+    assert after["resume"]["session_id"] == str(session_id)
+    # 没有任何已掌握节点，但「上次来过」→ resumed 必须为 True。
+    assert after["progress"]["completed"] == 0
+    assert after["progress"]["resumed"] is True
+    # 恢复不等于改推荐：next 仍按掌握度算（bob 仍从 a 开始）。
+    assert after["next_node"]["code"] == "a"
+
+
+def test_resume_is_per_user(env: Env) -> None:
+    """alice 的会话不能出现在 bob 的恢复里（只按 space + user 过滤）。"""
+
+    _seed_session(
+        env.app,
+        space_id=env.space_id,
+        user_id=env.alice,
+        node_id=env.node_a,
+    )
+    alice = _next(env.client, env.alice_headers, env.topic_id).json()
+    bob = _next(env.client, env.bob_headers, env.topic_id).json()
+    assert alice["resume"]["code"] == "a"
+    assert bob["resume"] is None
+
+
+def test_resume_ignores_nodes_outside_the_outline(env: Env) -> None:
+    """会话挂的节点不属于本主题 → 不返回野节点，宁可 null。"""
+
+    _seed_session(
+        env.app,
+        space_id=env.space_id,
+        user_id=env.bob,
+        node_id=uuid4(),
+    )
+    body = _next(env.client, env.bob_headers, env.topic_id).json()
+    assert body["resume"] is None
+
+
+def test_session_kind_separates_micro_lesson_from_question_hint(env: Env) -> None:
+    """Z5：同一条会话入口，三件事必须能区分开，前端才不会把微课当提示刷。"""
+
+    lesson = env.client.post(
+        "/api/v1/tutor/sessions",
+        json={"node_id": str(env.node_a)},
+        headers=env.alice_headers,
+    )
+    assert lesson.status_code == 200, lesson.text
+    lesson_body = lesson.json()
+    assert lesson_body["content_kind"] == "micro_lesson"
+    assert lesson_body["question_id"] is None
+    assert lesson_body["node_id"] == str(env.node_a)
+
+    hint = env.client.post(
+        "/api/v1/tutor/sessions",
+        json={"question_id": str(env.question_a)},
+        headers=env.alice_headers,
+    )
+    assert hint.status_code == 200, hint.text
+    assert hint.json()["content_kind"] == "question_hint"
+
+    free = env.client.post("/api/v1/tutor/sessions", headers=env.alice_headers)
+    assert free.status_code == 200, free.text
+    assert free.json()["content_kind"] == "free"
+
+    # 刷新后（GET 单会话）口径不变：前端恢复会话时仍知道自己在微课还是提示里。
+    reread = env.client.get(
+        f"/api/v1/tutor/sessions/{lesson_body['session_id']}", headers=env.alice_headers
+    )
+    assert reread.status_code == 200, reread.text
+    assert reread.json()["content_kind"] == "micro_lesson"
+
+
+def test_path_counts_approved_questions_per_node(env: Env) -> None:
+    """Z7：路径每节带已审核题数；0 才允许页面说「暂无配套题」。"""
+
+    response = env.client.get(
+        f"{CURRICULUM}/topics/{env.topic_id}/path", headers=env.alice_headers
+    )
+    assert response.status_code == 200, response.text
+    by_code = {node["code"]: node for node in response.json()["nodes"]}
+    assert by_code["a"]["question_count"] == 1
+    assert by_code["b"]["question_count"] == 1
+
+    gap = env.client.get(
+        f"{CURRICULUM}/topics/{env.gap_topic_id}/path", headers=env.alice_headers
+    )
+    assert gap.status_code == 200, gap.text
+    gap_nodes = {node["code"]: node for node in gap.json()["nodes"]}
+    # 只有 C 级、且未标 approved 的题不该算作「有题」。
+    assert gap_nodes["g1"]["question_count"] == 1

@@ -34,6 +34,7 @@ from app.modules.ingestion.retrieval import (
     aggregate_retrieval_metrics,
 )
 from app.modules.ingestion.schemas import (
+    ChunkDetailOut,
     ChunkOut,
     DocumentCreateRequest,
     DocumentListResponse,
@@ -49,6 +50,8 @@ from app.modules.ingestion.schemas import (
     SearchRequest,
     SearchResponse,
 )
+from app.modules.ingestion.models import SourceDocument
+from app.modules.ingestion.repository import get_chunk_scoped
 from app.modules.ingestion.state import TaskStatus
 from app.modules.platform.contracts import PendingConfirmationService
 
@@ -434,6 +437,35 @@ async def search(
         for chunk in result.chunks
     ]
     return SearchResponse(chunks=chunks, routes=result.routes, cached=result.cached)
+
+
+@router.get("/chunks/{chunk_id}", response_model=ChunkDetailOut)
+async def get_chunk(
+    chunk_id: UUID,
+    request: Request,
+    ctx: RequestContext = Depends(space_guard),
+) -> ChunkDetailOut:
+    """Z7：按 id 读一个材料片段（只读、空间隔离），供「跳到材料位置」落地。
+
+    不存在的 id 与别的空间的 id 都返回 404，避免用 404/403 差异探测他人数据。
+    """
+
+    async with request.app.state.db.session() as session:
+        chunk = await get_chunk_scoped(session, ctx.space_id, chunk_id)
+        if chunk is None:
+            from app.kernel.errors import NotFound
+
+            raise NotFound("chunk_not_found", "材料片段不存在")
+        document = await session.get(SourceDocument, chunk.source_id)
+    return ChunkDetailOut(
+        chunk_id=str(chunk.id),
+        source_id=str(chunk.source_id),
+        document_title=(document.name if document is not None else None),
+        content=chunk.content,
+        source_page=chunk.source_page,
+        source_bbox=list(chunk.source_bbox) if chunk.source_bbox else None,
+        locator_precision=chunk.locator_precision,
+    )
 
 
 @router.get("/retrieval/metrics")

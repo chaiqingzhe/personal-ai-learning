@@ -39,6 +39,15 @@ export const GROWTH_WEEK_WITH_DATA = {
       mastery_prob: 0.21,
       independent_sample_count: 2,
       mastery_level: 'preliminary',
+      // Z8：后端回挂的作答锚点（`GrowthWeakPoint.attempts`）；点开即 `/practice?questionId=…`。
+      attempts: [
+        {
+          attempt_id: 'a1b2c3d4-0000-4000-8000-000000000001',
+          question_id: 'q1w2e3r4-0000-4000-8000-000000000002',
+          evidence_type: 'E2',
+          created_at: '2026-12-08T06:20:00Z',
+        },
+      ],
     },
   ],
   top_gains: [],

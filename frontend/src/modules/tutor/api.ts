@@ -43,6 +43,8 @@ export interface TutorSession {
   retest_pending: boolean;
   /** 为什么开这次会话（课程节点 / 薄弱点 / 题库自选）。自由提问为 null。 */
   selection_reason: string | null;
+  /** Z5：question_hint=按题提示；micro_lesson=节点微课；free=自由提问。 */
+  content_kind: 'question_hint' | 'micro_lesson' | 'free';
   /** 材料定位：这是哪份材料、在哪一处。旧会话与自由提问为 null。 */
   material: SessionMaterial | null;
   /** 会话挂载的知识节点（从课程节点进来时才有）。 */

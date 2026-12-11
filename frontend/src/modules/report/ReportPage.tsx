@@ -415,6 +415,9 @@ function SectionBody({
   if (sectionKey === 'evidence') return <EvidenceBody section={section} hint={hint} />;
   if (sectionKey === 'mastery') return <MasteryBody section={section} hint={hint} />;
   if (sectionKey === 'tasks') return <TasksBody section={section} hint={hint} />;
+  if (sectionKey === 'weak_points' || sectionKey === 'top_gains') {
+    return <TraceBody section={section} hint={hint} />;
+  }
 
   const shape: SectionShape = normalizeSection(section);
   if (shape.kind === 'empty') return <EmptyBody emptiness={sectionEmptiness(section)} hint={hint} />;
@@ -483,6 +486,113 @@ function ShapeBody({ shape }: { shape: SectionShape }): ReactElement {
           {item.detail ? <p className="report-item__meta">{item.detail}</p> : null}
         </li>
       ))}
+    </ul>
+  );
+}
+
+/**
+ * 薄弱点 / 进步：后端带 `attempts` 时逐条给出「点开那次作答」的入口。
+ *
+ * Z8 追溯约定：`attempts[*]` 由后端 `/platform/growth/*` 回挂（本期窗口优先，
+ * 无窗口证据时退回最近一条）。没有证据时显示「暂无可追溯」，**不是**画 0 分。
+ */
+interface TraceAttempt {
+  attemptId: string;
+  questionId: string;
+  evidenceType: string;
+  createdAt: string;
+}
+
+interface TracePoint {
+  key: string;
+  kpId: string;
+  prob: number | null;
+  independent: number | null;
+  attempts: TraceAttempt[];
+}
+
+function shortId(value: string): string {
+  return value.length > 8 ? `${value.slice(0, 8)}…` : value;
+}
+
+function readTraceAttempts(raw: unknown): TraceAttempt[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TraceAttempt[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const attemptId = typeof entry.attempt_id === 'string' ? entry.attempt_id : '';
+    const questionId = typeof entry.question_id === 'string' ? entry.question_id : '';
+    if (!attemptId || !questionId) continue;
+    out.push({
+      attemptId,
+      questionId,
+      evidenceType: typeof entry.evidence_type === 'string' ? entry.evidence_type : '—',
+      createdAt: typeof entry.created_at === 'string' ? entry.created_at : '',
+    });
+  }
+  return out;
+}
+
+function readTracePoints(section: unknown): TracePoint[] | null {
+  if (!Array.isArray(section)) return null;
+  const out: TracePoint[] = [];
+  section.forEach((entry, index) => {
+    if (!isRecord(entry)) return;
+    const kpId = typeof entry.knowledge_point_id === 'string' ? entry.knowledge_point_id : '';
+    if (!kpId) return;
+    out.push({
+      key: `${kpId}-${index}`,
+      kpId,
+      prob: typeof entry.mastery_prob === 'number' ? entry.mastery_prob : null,
+      independent:
+        typeof entry.independent_sample_count === 'number'
+          ? entry.independent_sample_count
+          : null,
+      attempts: readTraceAttempts(entry.attempts),
+    });
+  });
+  return out;
+}
+
+function TraceBody({ section, hint = null }: { section: unknown; hint?: string | null }): ReactElement {
+  const points = readTracePoints(section);
+  if (points === null) return <EmptyBody emptiness={sectionEmptiness(section)} hint={hint} />;
+  if (points.length === 0) return <EmptyBody emptiness="zero" />;
+  return (
+    <ul className="report-list">
+      {points.map((point) => {
+        const latest = point.attempts[0];
+        return (
+          <li className="report-item" key={point.key}>
+            <div className="row">
+              <span className="report-item__title">知识点 {shortId(point.kpId)}</span>
+              {point.prob !== null ? (
+                <span className="badge badge--sm badge--amber">
+                  掌握 {Math.round(point.prob * 100)}%
+                </span>
+              ) : null}
+              {point.independent !== null ? (
+                <span className="badge badge--sm badge--sky">独立 {point.independent}</span>
+              ) : null}
+            </div>
+            {latest ? (
+              <p className="report-item__meta">
+                最近一次作答 {latest.evidenceType} · {formatMoment(latest.createdAt)} ·{' '}
+                <a href={`/practice?questionId=${encodeURIComponent(latest.questionId)}`}>
+                  打开那次作答
+                </a>
+                {point.attempts.length > 1
+                  ? `（共 ${point.attempts.length} 条可追溯）`
+                  : ''}
+              </p>
+            ) : (
+              <p className="report-item__meta">
+                该知识点暂无可追溯作答（不是 0 分；可能是证据尚未关联到知识点）。
+              </p>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

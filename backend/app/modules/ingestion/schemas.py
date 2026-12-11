@@ -97,6 +97,24 @@ class SearchRequest(BaseModel):
     filters: SearchFilters | None = None
 
 
+class ChunkDetailOut(BaseModel):
+    """Z7：单个材料片段（从课程/导师「跳到可验证位置」用）。
+
+    比检索结果多带 ``document_title``，少带 ``score``/``route``——这里不是
+    检索，不需要假装有相关度分数。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    chunk_id: str
+    source_id: str
+    document_title: str | None = None
+    content: str
+    source_page: int | None = None
+    source_bbox: list[float] | None = None
+    locator_precision: str | None = None
+
+
 class ChunkOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

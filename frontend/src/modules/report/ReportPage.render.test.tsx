@@ -245,6 +245,40 @@ describe('ReportPage：无数据 / 真实零 / 请求失败 三种显示互不�
     expect(html).not.toContain('该周期暂无数据');
   });
 
+  it('薄弱点带 attempts → 渲染「打开那次作答」并链到 /practice?questionId=…（Z8 追溯）', () => {
+    const html = render(
+      card(GROWTH_WEEK_WITH_DATA),
+      card(GROWTH_WEEK_WITH_DATA),
+      card([]),
+    );
+    expect(html).toContain('知识点 kp-deriv…');
+    expect(html).toContain('掌握 21%');
+    expect(html).toContain('独立 2');
+    expect(html).toContain('最近一次作答 E2');
+    expect(html).toContain('打开那次作答');
+    expect(html).toContain(
+      'href="/practice?questionId=q1w2e3r4-0000-4000-8000-000000000002"',
+    );
+  });
+
+  it('薄弱点 attempts 为空 → 写「暂无可追溯作答」，不是 0 分（Z8 假零防线）', () => {
+    const noTrace = {
+      ...GROWTH_WEEK_WITH_DATA,
+      weak_points: [
+        {
+          knowledge_point_id: 'kp-no-trace',
+          mastery_prob: 0.2,
+          independent_sample_count: 2,
+          mastery_level: 'unmastered',
+          attempts: [],
+        },
+      ],
+    } as unknown as typeof GROWTH_WEEK_WITH_DATA;
+    const html = render(card(noTrace), card(noTrace), card([]));
+    expect(html).toContain('暂无可追溯作答');
+    expect(html).not.toContain('打开那次作答');
+  });
+
   it('快照 {items:null} → 「—」，不打印「最近 0 条」', () => {
     const html = render(
       card(GROWTH_WEEK_WITH_DATA),

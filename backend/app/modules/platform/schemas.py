@@ -197,6 +197,15 @@ class GrowthTasksSummary(BaseModel):
     used_minutes: int = 0
 
 
+class GrowthAttemptRef(BaseModel):
+    """一次可追溯的作答（报告 → 那次作答的链接锚点）。"""
+
+    attempt_id: str
+    question_id: str
+    evidence_type: str
+    created_at: datetime
+
+
 class GrowthWeakPoint(BaseModel):
     """一个薄弱知识点（``mastery_prob < 0.4`` 且独立样本 ``>= 2``）。"""
 
@@ -204,6 +213,8 @@ class GrowthWeakPoint(BaseModel):
     mastery_prob: float
     independent_sample_count: int
     mastery_level: str
+    #: 该知识点的作答（本期窗口内优先，最多 5 条）——报告可点回那次作答。
+    attempts: list[GrowthAttemptRef] = Field(default_factory=list)
 
 
 class GrowthTopGain(BaseModel):
@@ -219,6 +230,8 @@ class GrowthTopGain(BaseModel):
     mastery_prob: float
     mastery_level: str = ""
     independent_sample_count: int = 0
+    #: 当前掌握度对应的作答（最多 5 条），用于从「进步」跳回证据。
+    attempts: list[GrowthAttemptRef] = Field(default_factory=list)
 
 
 class GrowthOverviewResponse(BaseModel):

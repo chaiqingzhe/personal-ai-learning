@@ -103,6 +103,21 @@ export interface ChunkOut {
   metadata: Record<string, unknown>;
 }
 
+/**
+ * ``ChunkDetailOut``（Z7：课程/导师「跳到材料位置」的目的数据）。
+ *
+ * 与 ``ChunkOut`` 的区别：没有 score/route（这不是检索），但带文档标题。
+ */
+export interface ChunkDetail {
+  chunk_id: string;
+  source_id: string;
+  document_title: string | null;
+  content: string;
+  source_page: number | null;
+  source_bbox: number[] | null;
+  locator_precision: string | null;
+}
+
 /** ``SearchResponse`` */
 export interface SearchResponse {
   chunks: ChunkOut[];
@@ -124,6 +139,13 @@ export interface SubmitParseInput {
   parse_generation?: number;
   /** 解析档位提示（后端路由表决定可选值）。 */
   profile?: string;
+}
+
+/** ``GET /ingestion/chunks/{id}`` —— 单个材料片段（空间隔离，越权/不存在均 404）。 */
+export function getChunk(chunkId: string): Promise<ChunkDetail> {
+  return api.get<ChunkDetail>(
+    `${INGESTION_PATH}/chunks/${encodeURIComponent(chunkId)}`,
+  );
 }
 
 /** ``GET /ingestion/documents`` */

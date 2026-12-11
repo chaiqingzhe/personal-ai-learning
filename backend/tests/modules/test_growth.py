@@ -83,11 +83,13 @@ def attempt(
     user_id: UUID,
     created_at: datetime,
     evidence_type: str = "E1",
+    knowledge_point_id: UUID | None = None,
+    question_id: UUID | None = None,
 ) -> AttemptEvent:
     return AttemptEvent(
         space_id=space_id,
         user_id=user_id,
-        question_id=uuid4(),
+        question_id=question_id or uuid4(),
         question_version=1,
         evidence_type=evidence_type,
         hint_level_used="L0",
@@ -95,6 +97,7 @@ def attempt(
         evidence_weight=1.0,
         weight_source="v1_prior",
         client_attempt_id=uuid4(),
+        knowledge_point_id=knowledge_point_id,
         created_at=created_at,
     )
 
@@ -253,6 +256,96 @@ def test_overview_counts_evidence_and_mastery(client: TestClient, app: Any) -> N
     assert body["weak_points"][0]["mastery_prob"] == pytest.approx(0.2, abs=1e-4)
     assert body["weak_points"][0]["independent_sample_count"] == 2
     assert str(strong_point) not in str(body["weak_points"])
+
+
+def test_weak_points_carry_traceable_attempts(client: TestClient, app: Any) -> None:
+    """Z8：薄弱点必须能点回具体作答，且只回本人的证据。"""
+
+    space_id, user_id = uuid4(), uuid4()
+    kp, question = uuid4(), uuid4()
+    older = attempt(
+        space_id=space_id,
+        user_id=user_id,
+        created_at=sh(END, 9, 0),
+        knowledge_point_id=kp,
+        question_id=question,
+    )
+    newer = attempt(
+        space_id=space_id,
+        user_id=user_id,
+        created_at=sh(END, 11, 0),
+        evidence_type="E2",
+        knowledge_point_id=kp,
+        question_id=question,
+    )
+    other_user = attempt(
+        space_id=space_id,
+        user_id=uuid4(),
+        created_at=sh(END, 12, 0),
+        knowledge_point_id=kp,
+        question_id=question,
+    )
+    seed(
+        app,
+        [
+            older,
+            newer,
+            other_user,
+            knowledge_state(
+                user_id=user_id,
+                evid_a=0.0,
+                evid_b=3.0,
+                independent_sample_count=2,
+                mastery_level="unmastered",
+                knowledge_point_id=kp,
+            ),
+        ],
+    )
+
+    body = client.get(
+        f"{BASE}/growth/overview?period=week&end={END}",
+        headers=headers(space_id=space_id, user_id=user_id),
+    ).json()
+
+    weak = body["weak_points"][0]
+    assert weak["knowledge_point_id"] == str(kp)
+    assert [item["attempt_id"] for item in weak["attempts"]] == [
+        str(newer.attempt_id),
+        str(older.attempt_id),
+    ]
+    assert weak["attempts"][0]["question_id"] == str(question)
+    assert weak["attempts"][0]["evidence_type"] == "E2"
+    assert all(item["attempt_id"] != str(other_user.attempt_id) for item in weak["attempts"])
+    assert weak["attempts"][0]["created_at"].startswith("2026-12-04T03:00")  # UTC
+
+
+def test_weak_point_without_evidence_keeps_empty_attempts(
+    client: TestClient, app: Any
+) -> None:
+    """没有对应作答时给空数组，不是 null——前端据此显示「暂无作答」而不是报错。"""
+
+    space_id, user_id = uuid4(), uuid4()
+    kp = uuid4()
+    seed(
+        app,
+        [
+            knowledge_state(
+                user_id=user_id,
+                evid_a=0.0,
+                evid_b=3.0,
+                independent_sample_count=2,
+                mastery_level="unmastered",
+                knowledge_point_id=kp,
+            )
+        ],
+    )
+
+    body = client.get(
+        f"{BASE}/growth/overview?period=week&end={END}",
+        headers=headers(space_id=space_id, user_id=user_id),
+    ).json()
+
+    assert body["weak_points"][0]["attempts"] == []
 
 
 # ---------------------------------------------------------------------------

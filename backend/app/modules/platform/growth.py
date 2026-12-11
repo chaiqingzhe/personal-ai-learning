@@ -100,9 +100,14 @@ ATTEMPT_EVENTS = Table(
     Column("attempt_id", Uuid(as_uuid=True), primary_key=True),
     Column("space_id", Uuid(as_uuid=True), nullable=False),
     Column("user_id", Uuid(as_uuid=True), nullable=False),
+    Column("question_id", Uuid(as_uuid=True), nullable=False),
+    Column("knowledge_point_id", Uuid(as_uuid=True), nullable=True),
     Column("evidence_type", String(2), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
+
+#: 每个薄弱点/进步条目最多回挂几次作答（用于「报告 → 那次作答」追溯）。
+ATTEMPT_LINK_LIMIT = 5
 
 USER_KNOWLEDGE_STATES = Table(
     "user_knowledge_states",
@@ -504,6 +509,91 @@ def compute_top_gains(
     return gains[:GAIN_LIMIT]
 
 
+async def _attempt_links(
+    session: AsyncSession,
+    user_id: UUID,
+    points: list[dict[str, Any]],
+    start: datetime,
+    stop: datetime,
+    space_id: UUID | None,
+) -> dict[str, list[str]]:
+    """把薄弱点/进步条目回挂到具体作答（``attempt_id``），供前端点开核对。
+
+    优先取**本期窗口内**的作答；窗口内没有时退回该知识点最近一次作答（仍限本人 +
+    本 space），这样「本期没练但知识点薄弱」也能点回上次那条证据。每条最多
+    ``ATTEMPT_LINK_LIMIT`` 个，按时间倒序。
+    """
+
+    ids = []
+    for item in points:
+        raw = item.get("knowledge_point_id")
+        if raw:
+            try:
+                ids.append(UUID(str(raw)))
+            except ValueError:
+                continue
+    if not ids:
+        return {}
+
+    def _query(conditions: list[Any]) -> Any:
+        return (
+            select(
+                ATTEMPT_EVENTS.c.knowledge_point_id,
+                ATTEMPT_EVENTS.c.attempt_id,
+                ATTEMPT_EVENTS.c.question_id,
+                ATTEMPT_EVENTS.c.evidence_type,
+                ATTEMPT_EVENTS.c.created_at,
+            )
+            .where(*conditions)
+            .order_by(ATTEMPT_EVENTS.c.created_at.desc())
+        )
+
+    base = [
+        ATTEMPT_EVENTS.c.user_id == user_id,
+        ATTEMPT_EVENTS.c.knowledge_point_id.in_(ids),
+    ]
+    if space_id is not None:
+        base.append(ATTEMPT_EVENTS.c.space_id == space_id)
+
+    links: dict[str, list[dict[str, Any]]] = {}
+    for with_window in (True, False):
+        missing = [kp for kp in ids if str(kp) not in links]
+        if not missing:
+            break
+        conditions = [*base, ATTEMPT_EVENTS.c.knowledge_point_id.in_(missing)]
+        if with_window:
+            conditions.extend(
+                [ATTEMPT_EVENTS.c.created_at >= start, ATTEMPT_EVENTS.c.created_at < stop]
+            )
+        rows = (await session.execute(_query(conditions))).all()
+        for row in rows:
+            key = str(row.knowledge_point_id)
+            bucket = links.setdefault(key, [])
+            if len(bucket) >= ATTEMPT_LINK_LIMIT:
+                continue
+            if any(entry["attempt_id"] == str(row.attempt_id) for entry in bucket):
+                continue
+            bucket.append(
+                {
+                    "attempt_id": str(row.attempt_id),
+                    "question_id": str(row.question_id),
+                    "evidence_type": str(row.evidence_type),
+                    "created_at": iso(as_utc(row.created_at)),
+                }
+            )
+    return links
+
+
+def _attach_attempts(
+    items: list[dict[str, Any]], links: dict[str, list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """给每条薄弱点/进步追加 ``attempts``（无证据 → 空数组，不省略键）。"""
+
+    for item in items:
+        item["attempts"] = list(links.get(str(item.get("knowledge_point_id")), []))
+    return items
+
+
 async def _top_gains(
     session: AsyncSession,
     user_id: UUID,
@@ -556,6 +646,12 @@ async def build_overview(
     top_gains = await _top_gains(
         session, user_id, period, start_local, mastery_points
     )
+    # 追溯：给薄弱点与进步条目回挂具体作答 ID（缺失 → 空数组，不是 null）。
+    links = await _attempt_links(
+        session, user_id, [*weak_points, *top_gains], start_utc, stop_utc, space_id
+    )
+    _attach_attempts(weak_points, links)
+    _attach_attempts(top_gains, links)
 
     overview: dict[str, Any] = {
         "period": period,

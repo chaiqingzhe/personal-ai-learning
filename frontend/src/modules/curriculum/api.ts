@@ -55,6 +55,8 @@ export interface PathNode {
   mastery_prob: number | null;
   /** 服务端权威判定，前端不重算。 */
   mastered: boolean;
+  /** 已审核的配套题数；0 = 这一节缺题，页面必须给出口而不是死路。 */
+  question_count: number;
 }
 
 /** 掌握度来源：states=读到本人状态；unmapped=未写入图谱；unavailable=服务缺失。 */
@@ -99,4 +101,51 @@ export function fetchStudyPath(topicId: string, target?: string): Promise<StudyP
   return api.get<StudyPath>(`/curriculum/topics/${encodeURIComponent(topicId)}/path`, {
     query: target ? { target } : undefined,
   });
+}
+
+
+/** ``CourseNextResume``：本人上次在这个主题里学的节点（持久化会话推出）。 */
+export interface CourseNextResume {
+  code: string;
+  name: string;
+  position: number;
+  session_id: string;
+  last_active_at: string | null;
+}
+
+export interface CourseNextSource {
+  chunk_id: string;
+  locator: string | null;
+  page: number | null;
+  bbox: number[] | null;
+  precision: string;
+  source_version: string | null;
+  title: string | null;
+  /** Z7：只读材料页地址（/library/search?chunk=…）。 */
+  href: string | null;
+}
+
+export interface CourseNext {
+  topic_id: string;
+  graph_version: number;
+  next_node: {
+    node_id: string | null;
+    code: string;
+    name: string;
+    summary: string | null;
+    difficulty: number;
+    position: number;
+  } | null;
+  reason: string;
+  sources: CourseNextSource[];
+  content_gap: boolean;
+  content_gap_reason: string | null;
+  progress: { completed: number; total: number; current: string | null; percent: number; resumed: boolean };
+  resume: CourseNextResume | null;
+  style: string | null;
+}
+
+/** 「下一节学什么 + 上次学到哪」：课程页顶部的继续入口与材料定位都用它。 */
+export function fetchCourseNext(topicId: string): Promise<CourseNext> {
+  return api.get<CourseNext>(`/curriculum/topics/${encodeURIComponent(topicId)}/next`);
 }

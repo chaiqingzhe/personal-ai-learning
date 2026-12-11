@@ -9,6 +9,16 @@
   ],
   "packages": [
     {
+      "name": "@playwright/test",
+      "version": "1.65.2",
+      "license": "Apache-2.0",
+      "source": "frontend/package.json",
+      "scope": "frontend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：frontend/node_modules/@playwright/test/LICENSE（Apache-2.0，已存在，未归档）",
+      "notes": "devDependencies；B4 端到端验收；版本取自 frontend/pnpm-lock.yaml。"
+    },
+    {
       "name": "aiosqlite",
       "version": "0.22.1",
       "license": "MIT",

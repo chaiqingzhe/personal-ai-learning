@@ -20,6 +20,7 @@ function node(overrides: Partial<PathNode> = {}): PathNode {
     mastery_level: null,
     mastery_prob: null,
     mastered: false,
+    question_count: 3,
     ...overrides,
   };
 }

@@ -23,6 +23,7 @@ import importlib
 import json
 import math
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -568,11 +569,23 @@ def test_repo_out_dir_contains_only_gitkeep() -> None:
 
 
 def test_backend_tree_has_no_stray_sqlite_databases() -> None:
-    offenders = [
-        str(path)
-        for path in BACKEND_ROOT.rglob("*.db")
-        if ".venv" not in path.parts and ".git" not in path.parts
-    ]
+    # 白名单三类「不是产品代码写出来的杂散库」：
+    #   * ``backend/dev.db``：gitignore 掉的本机开发库（真实导入/演练会写它）；
+    #   * ``pytest-of-*`` / ``tmpXXXXXXXX``：pytest 或 ``tempfile`` 的临时根——
+    #     某些环境没把 TEMP 指到系统临时目录时，它们会落在 cwd，里面只有夹具 .db。
+    # 其余任何 *.db 仍然一票否决。
+    allowed_files = {BACKEND_ROOT / "dev.db"}
+    temp_dir_pattern = re.compile(r"^(pytest-of-.+|tmp[0-9a-z_]{6,})$")
+    offenders: list[str] = []
+    for path in BACKEND_ROOT.rglob("*.db"):
+        if ".venv" in path.parts or ".git" in path.parts:
+            continue
+        if path.resolve() in allowed_files:
+            continue
+        relative = path.relative_to(BACKEND_ROOT)
+        if temp_dir_pattern.match(relative.parts[0]):
+            continue
+        offenders.append(str(path))
     assert offenders == [], f"backend/ 下不应有 *.db：{offenders}"
 
 

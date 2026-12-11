@@ -72,6 +72,15 @@ _MIN_TEXT_PAGE_RATIO = 0.5
 #: Fewer extracted characters than this means there is no text layer at all.
 _MIN_TOTAL_CHARS = 20
 
+#: Hard caps for in-process parsing. A 20 MB upload can still expand to a huge
+#: page count (PDF) or a huge decompressed archive (DOCX); both are rejected
+#: instead of pinning a worker thread (and the memory it holds) for minutes.
+#: Hitting a cap is reported as ``ProviderDisabled`` by ``submit`` so a
+#: configured cloud channel can still take over.
+_MAX_PAGES = 300
+_MAX_DOCX_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
+_MAX_DOCX_ENTRIES = 5000
+
 _HEADING_NUMBERED = re.compile(
     # "第X章/节" or multi-level numbering ("1.1", "2.3.4"); a bare "1." is a
     # question number in exam papers, never a heading.
@@ -310,6 +319,12 @@ def parse_pdf_bytes(data: bytes, *, name: str = "") -> dict[str, Any]:
 
     parser = "local_pdf"
     reader = PdfReader(io.BytesIO(data))
+    page_count = len(reader.pages)
+    if page_count > _MAX_PAGES:
+        raise ValueError(
+            f"PDF 页数 {page_count} 超过本地解析上限 {_MAX_PAGES} 页；"
+            "请拆分文件或启用云解析通道"
+        )
     nodes: list[dict[str, Any]] = []
     page_bboxes: list[dict[str, Any]] = []
     blank_pages: list[int] = []
@@ -436,7 +451,6 @@ def parse_pdf_bytes(data: bytes, *, name: str = "") -> dict[str, Any]:
                 index += 1
 
     _link_question_options(nodes)
-    page_count = len(reader.pages)
     quality = _quality(
         parser=parser,
         page_count=page_count,
@@ -512,6 +526,34 @@ def _pdf_blocks(page: Any) -> list[dict[str, Any]]:
 
 
 # ----------------------------------------------------------------------- DOCX
+def _assert_docx_size(data: bytes) -> None:
+    """Reject DOCX archives that would expand beyond the in-process budget.
+
+    A DOCX is a zip; ``python-docx`` (via ``lxml``) materialises the whole
+    document. Without this check a 20 MB upload of highly compressible XML can
+    inflate to gigabytes and take a worker thread down with it, so the
+    *declared* uncompressed sizes are summed before any XML is parsed.
+    """
+
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            infos = archive.infolist()
+    except zipfile.BadZipFile as exc:
+        raise ValueError("DOCX 不是有效的 zip 容器") from exc
+    if len(infos) > _MAX_DOCX_ENTRIES:
+        raise ValueError(
+            f"DOCX 条目数 {len(infos)} 超过本地解析上限 {_MAX_DOCX_ENTRIES}"
+        )
+    total = sum(info.file_size for info in infos)
+    if total > _MAX_DOCX_UNCOMPRESSED_BYTES:
+        raise ValueError(
+            f"DOCX 解压后 {total} 字节超过本地解析上限 "
+            f"{_MAX_DOCX_UNCOMPRESSED_BYTES} 字节"
+        )
+
+
 def parse_docx_bytes(data: bytes, *, name: str = "") -> dict[str, Any]:
     """Parse a DOCX preserving body order (paragraphs and tables interleaved)."""
 
@@ -519,6 +561,7 @@ def parse_docx_bytes(data: bytes, *, name: str = "") -> dict[str, Any]:
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 
+    _assert_docx_size(data)
     parser = "local_docx"
     document = docx.Document(io.BytesIO(data))
     nodes: list[dict[str, Any]] = []

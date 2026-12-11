@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -29,7 +30,12 @@ function greeting(): string {
 }
 
 export default function DashboardPage(): ReactElement {
-  const { user, currentSpaceId, role } = useAuth();
+  const { user, currentSpaceId, role, spaces } = useAuth();
+  const [emptyHintDismissed, setEmptyHintDismissed] = useState(false);
+
+  const currentStageTag = spaces.find(
+    (item) => item.space.space_id === currentSpaceId,
+  )?.space.stage_tag;
 
   const tasks = useAsyncData(listTodayTasks, [currentSpaceId]);
   const states = useAsyncData(listKnowledgeStates, [currentSpaceId]);
@@ -73,6 +79,42 @@ export default function DashboardPage(): ReactElement {
           </Link>
         </div>
       </header>
+
+      {!emptyHintDismissed &&
+      !tasks.loading &&
+      !tasks.error &&
+      !states.loading &&
+      !states.error &&
+      taskList.length === 0 &&
+      stateList.length === 0 ? (
+        <div className="notice notice--warn dash-empty-hint" role="status">
+          <div>
+            <strong>当前空间还没有学习内容</strong>
+            <p className="muted">
+              {currentStageTag
+                ? `你的空间学段是「${currentStageTag}」，该学段可能还没有导入题目或知识点。`
+                : '还没有为当前空间导入题目或知识点。'}
+              这不是系统故障——导入题目后即可开始练习与诊断。
+            </p>
+          </div>
+          <div className="row">
+            <Link to="/questions/import" className="btn btn--primary btn--sm">
+              去导入题目
+            </Link>
+            <Link to="/settings" className="btn btn--ghost btn--sm">
+              检查学段
+            </Link>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => setEmptyHintDismissed(true)}
+              aria-label="关闭提示"
+            >
+              关闭
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <section className="dash-stats" aria-label="今日概览">
         <StatCard

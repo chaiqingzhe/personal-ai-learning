@@ -23,6 +23,7 @@ __pycache__/
 coverage.xml
 htmlcov/
 .benchmarks/
+pytest-of-*/
 
 # 本地数据库（Alembic 迁移生成的文件、测试临时库、知识 seed 的产物）
 *.db

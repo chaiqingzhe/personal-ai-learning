@@ -681,6 +681,58 @@ async def test_embedding_without_configured_dim_records_actual_width(
     assert stored.embedding_dim == 3
 
 
+# ------------------------------------------------------- review hardening
+def test_default_upload_policy_accepts_pdf_and_docx() -> None:
+    """The upload gate must actually let DOCX reach the local parser."""
+
+    from app.modules.ingestion.upload import assert_upload_allowed
+
+    config = ConfigRegistry()
+    for mime, name in ((PDF_MIME, "a.pdf"), (DOCX_MIME, "a.docx")):
+        policy = assert_upload_allowed(
+            config, None, mime=mime, name=name, size_bytes=1024
+        )
+        assert mime in policy["mime_whitelist"]
+
+
+def test_docm_macro_variant_is_still_rejected() -> None:
+    """``.docm`` is parseable in principle but deliberately not uploadable."""
+
+    from app.kernel.errors import ValidationFailed
+    from app.modules.ingestion.upload import assert_upload_allowed
+
+    with pytest.raises(ValidationFailed) as excinfo:
+        assert_upload_allowed(
+            ConfigRegistry(),
+            None,
+            mime="application/vnd.ms-word.document.macroenabled.12",
+            name="a.docm",
+            size_bytes=1024,
+        )
+    assert excinfo.value.code == "unsupported_mime"
+
+
+def test_pdf_page_cap_rejects_oversized_document(monkeypatch) -> None:
+    """A 20 MB PDF can still contain thousands of pages; cap it explicitly."""
+
+    from app.adapters.parse import local_document
+
+    monkeypatch.setattr(local_document, "_MAX_PAGES", 1)
+    data = make_pdf_bytes([["page one"], ["page two"]])
+    with pytest.raises(ValueError, match="页数"):
+        parse_pdf_bytes(data, name="big.pdf")
+
+
+def test_docx_uncompressed_cap_rejects_zip_bomb(monkeypatch) -> None:
+    """Declared uncompressed sizes are checked before any XML is parsed."""
+
+    from app.adapters.parse import local_document
+
+    monkeypatch.setattr(local_document, "_MAX_DOCX_UNCOMPRESSED_BYTES", 100)
+    with pytest.raises(ValueError, match="解压后"):
+        parse_docx_bytes(make_docx_bytes(), name="bomb.docx")
+
+
 # -------------------------------------------------------------------- helpers
 async def _chunks(db, space_id: UUID, document_id: UUID) -> list[KnowledgeChunk]:
     async with db.session() as session:

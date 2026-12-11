@@ -463,7 +463,12 @@
   },
   "parse_upload": {
     "max_bytes": 20971520,
-    "mime_whitelist": ["application/pdf", "image/png", "image/jpeg"]
+    "mime_whitelist": [
+      "application/pdf",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "image/png",
+      "image/jpeg"
+    ]
   },
   "parse_storage": {
     "backend": "local",

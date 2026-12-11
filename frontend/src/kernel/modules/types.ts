@@ -15,6 +15,11 @@ export interface ModuleNav {
   order: number;
   /** 隐藏但保留路由（如个人设置页）。 */
   hidden?: boolean;
+  /**
+   * 仅当登录用户的 ``platform_role`` 等于该值时展示入口（UX-P2-1）。
+   * 路由层的 ``AdminGate`` 仍是二道防线，这里只避免给普通用户展示死按钮。
+   */
+  requiresPlatformRole?: string;
 }
 
 export interface FrontendModule {
@@ -45,6 +50,8 @@ export interface NavItem {
   order: number;
   /** 绝对路径，可直接给 ``NavLink``。 */
   to: string;
+  /** 见 :interface:`ModuleNav.requiresPlatformRole`。 */
+  requiresPlatformRole?: string;
 }
 
 /** 校验问题。开发模式下会聚合成一个错误抛给 ErrorBoundary。 */

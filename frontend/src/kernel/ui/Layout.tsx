@@ -34,7 +34,16 @@ export function AppLayout(): ReactElement {
     setDrawerOpen(false);
   }, [location.pathname]);
 
-  const navItems = registry.navItems;
+  // 按平台角色过滤入口（UX-P2-1）：管理入口只对平台管理员可见；
+  // 路由本身的 AdminGate 仍是二道防线，这里只避免给用户展示死按钮。
+  const navItems = registry.navItems.filter(
+    (item) =>
+      !item.requiresPlatformRole || user?.platform_role === item.requiresPlatformRole,
+  );
+  // 移动端底栏只放高频项（UX-P2-3）：完整导航在顶栏菜单打开的抽屉里，
+  // 避免 13 个入口挤成横向滚动条。
+  const bottomNavIds = ['dashboard', 'practice', 'questions', 'report'];
+  const bottomNavItems = navItems.filter((item) => bottomNavIds.includes(item.id));
   const authenticated = status === 'authenticated';
   const activeModule = registry.modules.find(
     (module) =>
@@ -147,9 +156,9 @@ export function AppLayout(): ReactElement {
         </main>
       </div>
 
-      {authenticated && navItems.length > 0 ? (
+      {authenticated && bottomNavItems.length > 0 ? (
         <Nav
-          items={navItems}
+          items={bottomNavItems}
           variant="bottom"
           onNavigate={() => setDrawerOpen(false)}
         />

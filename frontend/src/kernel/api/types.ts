@@ -86,7 +86,9 @@ export interface Question {
   question_type: string;
   stem: string;
   options: unknown;
+  /** ``GET /questions?view=student`` 时后端置为 ``{}``（学生取题不泄题）。 */
   answer: Record<string, unknown>;
+  /** ``view=student`` 时后端置为 ``[]``；默认视图/admin 仍返回完整解析。 */
   solution_steps: Array<Record<string, unknown>>;
   error_taxonomy: unknown[];
   knowledge_point_ids: string[];
@@ -134,6 +136,8 @@ export interface AttemptCreatePayload {
   is_retest?: boolean;
   parent_attempt_id?: string | null;
   duration_ms?: number | null;
+  /** 预期用时（秒）；后端 AttemptCreate 已接受该字段。 */
+  expected_duration_ms?: number | null;
   error_type?: string | null;
   step_records?: Record<string, unknown> | null;
 }

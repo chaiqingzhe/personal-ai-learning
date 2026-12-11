@@ -199,7 +199,17 @@ function toModule(dir: string, globKey: string, candidate: unknown): FrontendMod
     if (hidden !== undefined && typeof hidden !== 'boolean') {
       throw new Error('nav.hidden 必须是布尔值');
     }
-    nav = { label, order, ...(icon ? { icon } : {}), ...(hidden ? { hidden: true } : {}) };
+    const requiresPlatformRole = rawNav['requiresPlatformRole'];
+    if (requiresPlatformRole !== undefined && typeof requiresPlatformRole !== 'string') {
+      throw new Error('nav.requiresPlatformRole 必须是字符串');
+    }
+    nav = {
+      label,
+      order,
+      ...(icon ? { icon } : {}),
+      ...(hidden ? { hidden: true } : {}),
+      ...(requiresPlatformRole ? { requiresPlatformRole } : {}),
+    };
   }
 
   const module: FrontendModule = {
@@ -313,6 +323,9 @@ function discover(): ModuleRegistry {
         order: nav.order,
         to: navTargetOf(module),
         ...(nav.icon ? { icon: nav.icon } : {}),
+        ...(nav.requiresPlatformRole
+          ? { requiresPlatformRole: nav.requiresPlatformRole }
+          : {}),
       };
     })
     .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));

@@ -633,17 +633,28 @@ function AdminSpacesContent(): ReactElement {
               </p>
               <p className="muted">
                 有效期至 {formatDateTime(invitation.expires_at)}。token 只在这里显示一次，
-                请通过安全渠道发给对方；对方用 <code>POST /identity/invitations/accept</code>{' '}
-                接受（当前前端暂无接受入口）。
+                请通过安全渠道发给对方；对方登录后打开下面的接受链接（需使用与邀请邮箱一致的账号）
+                即可加入空间。
               </p>
               <p className="admin-invitation__token mono">{invitation.token}</p>
               <div className="row">
                 <button
                   type="button"
                   className="btn btn--primary btn--sm"
+                  onClick={() =>
+                    void handleCopyToken(
+                      `${window.location.origin}/accept-invitation?token=${encodeURIComponent(invitation.token)}`,
+                    )
+                  }
+                >
+                  复制接受链接
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
                   onClick={() => void handleCopyToken(invitation.token)}
                 >
-                  复制 token
+                  仅复制 token
                 </button>
                 <button
                   type="button"

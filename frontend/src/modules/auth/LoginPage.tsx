@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -26,6 +26,14 @@ export default function LoginPage(): ReactElement {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // 429 限流倒计时（秒）：期间禁用提交，避免越点越锁。
+  const [retryAfter, setRetryAfter] = useState(0);
+
+  useEffect(() => {
+    if (retryAfter <= 0) return undefined;
+    const timer = window.setTimeout(() => setRetryAfter((value) => value - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [retryAfter]);
 
   const [devOpen, setDevOpen] = useState(false);
   const [devUserId, setDevUserId] = useState('');
@@ -55,6 +63,10 @@ export default function LoginPage(): ReactElement {
     } catch (error) {
       const message = error instanceof ApiError ? error.displayMessage : '登录失败';
       setFormError(message);
+      if (error instanceof ApiError && error.status === 429) {
+        // 后端 Retry-After 缺失时给一个保守的默认等待，避免用户立即重试。
+        setRetryAfter(Math.max(1, error.retryAfter ?? 5));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -150,8 +162,16 @@ export default function LoginPage(): ReactElement {
             />
           </div>
 
-          <button type="submit" className="btn btn--primary btn--block" disabled={submitting}>
-            {submitting ? '登录中…' : '登录'}
+          <button
+            type="submit"
+            className="btn btn--primary btn--block"
+            disabled={submitting || retryAfter > 0}
+          >
+            {submitting
+              ? '登录中…'
+              : retryAfter > 0
+                ? `请 ${retryAfter} 秒后再试`
+                : '登录'}
           </button>
 
           <p className="auth-card__foot">

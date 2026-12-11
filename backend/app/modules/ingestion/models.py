@@ -43,6 +43,10 @@ from app.kernel.db.types import JSONB
 TERMINAL_TASK_STATUSES: tuple[str, ...] = ("succeeded", "failed", "cancelled")
 _TERMINAL_SQL = "'succeeded', 'failed', 'cancelled'"
 
+#: 切块溯源定位精度的合法取值（A2 资料切块溯源）。
+#: 精度次序 ``bbox`` > ``item`` > ``section`` > ``page`` > ``file``。
+LOCATOR_PRECISIONS: tuple[str, ...] = ("page", "section", "bbox", "file", "item")
+
 
 class SourceDocument(Base, SpaceScopedMixin):
     """One uploaded/imported source object."""

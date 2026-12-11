@@ -20,7 +20,7 @@ const adminModule: FrontendModule = {
   title: '管理',
   description:
     '平台管理员控制台：用户激活、贡献审核（通过可编辑字段 / 拒绝填原因）、空间与成员管理、待确认事项。',
-  nav: { label: '管理', icon: 'chart', order: 90 },
+  nav: { label: '管理', icon: 'chart', order: 90, requiresPlatformRole: 'admin' },
   routes,
   requiresAuth: true,
   requiresSpace: false,

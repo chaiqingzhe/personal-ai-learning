@@ -189,9 +189,23 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactElemen
     async (email: string, password: string): Promise<void> => {
       const tokens = await identityApi.login(email, password);
       setTokens(tokens);
-      await syncFromServer(true);
+      try {
+        await syncFromServer(true);
+      } catch (error) {
+        // 自动切到第一个 space 失败（如成员资格刚被撤销 → 403）不应让整次登录
+        // 报「登录失败」：令牌已写入，状态却是 anonymous，刷新反而登录成功。
+        // 重试一次「不同步切空间」，拿到 user/spaces 后提示手动选择（UX-P2-10）。
+        try {
+          await syncFromServer(false);
+          toast.push('已登录，但自动切换空间失败，请手动选择空间。', 'error');
+        } catch {
+          clearSession();
+          setState(ANONYMOUS);
+          throw error;
+        }
+      }
     },
-    [syncFromServer],
+    [syncFromServer, toast],
   );
 
   const register = useCallback(

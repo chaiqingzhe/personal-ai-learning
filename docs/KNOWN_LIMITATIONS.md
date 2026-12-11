@@ -96,7 +96,7 @@ CI 的绿灯覆盖不到这些（head 不校验、迁移只查 7 张表、compos
 | §二 八库全部空转 | 未变；本轮**没有**假装接通任何 KT 库 | — |
 | 定价 `pricing: {}`（空，无法解释为什么未定价） | **显式未知**：每个别名写 `status:"unknown"`、`source:null`、`verified:false`；`pricing_configured()` 只在"有可用数字"时为真 | `defaults.json` / `platform/cost.py` |
 | §四 M3「没有真实作答数据」 | 未变，且**仍是第一优先**：本地解析能进内容，但题库/作答仍空 | — |
-| 二进制来源「一律 `binary_source_unsupported`」 | **默认可用**：`local_document` 先本地解析 PDF/DOCX；纯扫描件且无可用云通道时失败为 `needs_cloud_parse`；云通道**已配置但被禁用**也归到这一档，不再误报 `provider_disabled` | `adapters/parse/local_document.py`；`test_local_parse.py` 12 例 |
+| 二进制来源「一律 `binary_source_unsupported`」 | **默认可用**：`local_document` 先本地解析 PDF/DOCX；纯扫描件且无可用云通道时失败为 `needs_cloud_parse`；云通道**已配置但被禁用**也归到这一档，不再误报 `provider_disabled` | `adapters/parse/local_document.py`；`test_local_parse.py` 21 例 |
 | taxonomy 线上 10 行 `source_ref` 冒充上游 | 改为 `internal-seed@v0`；新增 `importers/presets/cn_math_taxonomy.json`（含来源/许可/核对日期，许可仍标 `unverified`） | `knowledge/seed.py`；`knowledge/importers/presets/` |
 
 **新增的已知限制（同样是真话）**：
@@ -107,4 +107,5 @@ CI 的绿灯覆盖不到这些（head 不校验、迁移只查 7 张表、compos
 4. **`embedding_vec` 从未在真实 PG 上执行过**：本机无 PG，`write_embedding_vec` 的 SQL 只有静态审查 + SQLite no-op 用例；`<=>` 读路径仍未被真实调用。
 5. **`pricing` 仍是未知**：结构对了，但没有任何一条经过官方页面核对的价格；线上调用依旧 `unpriced`。
 6. **图片型 DOCX / PDF 无正文**：已改为 `needs_cloud=true`（`no_text_layer`），不会以高置信入库；但没有 OCR，仍无法本地还原。
+7. **本地解析有硬上限（2026-12-07 评审加）**：PDF ≤ 300 页、DOCX 解压后 ≤ 256 MB / ≤ 5000 条目；超限按 `ProviderDisabled` 交给云通道（没有云通道时任务失败，不会硬扛）。`.docm` 宏变体虽然能解析，但**上传白名单刻意不放行**。
 

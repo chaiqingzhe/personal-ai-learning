@@ -85,6 +85,7 @@ $psql = Join-Path $pgBin 'psql.exe'
 $dumpFile = Join-Path $BackupDir "drill-$Database.dump"
 $objectsArchive = Join-Path $BackupDir 'drill-objects.tar.gz'
 $restoreDir = Join-Path $BackupDir 'restored-objects'
+$restoreSql = Join-Path $BackupDir 'drill-restore.sql'
 
 New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
 if (Test-Path $restoreDir) { Remove-Item -Recurse -Force $restoreDir }
@@ -138,9 +139,26 @@ $t = Get-Date
 & $psql -h $PgHost -p $PgPort -U $PgUser -d postgres -v ON_ERROR_STOP=1 -q -c "drop database if exists $ScratchDatabase with (force);" 2>$null | Out-Null
 & $psql -h $PgHost -p $PgPort -U $PgUser -d postgres -v ON_ERROR_STOP=1 -q -c "create database $ScratchDatabase;" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw '创建演练库失败' }
-& (Join-Path $pgBin 'pg_restore.exe') -h $PgHost -p $PgPort -U $PgUser -d $ScratchDatabase --no-owner --no-privileges $dumpFile
-if ($LASTEXITCODE -ne 0) { throw "pg_restore 失败（exit $LASTEXITCODE）" }
-Add-Step 'pg_restore' ((Get-Date) - $t).TotalSeconds
+& (Join-Path $pgBin 'pg_restore.exe') -h $PgHost -p $PgPort -U $PgUser --no-owner --no-privileges --file=$restoreSql $dumpFile
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $restoreSql)) {
+    throw "pg_restore 解析备份失败（exit $LASTEXITCODE；dump 与 pg_restore 版本不兼容？）"
+}
+# 备份与目标服务端可能**版本不同**：pg_dump ≥17 会在文件头写
+# ``SET transaction_timeout = 0;``（该 GUC 17 才引入）。往 16 服务端恢复时
+# pg_restore 会报 unrecognized configuration parameter 并整体失败，而这一行只是
+# 会话级默认值，剥掉不改变任何数据/结构。
+# 所以恢复走「先转成 SQL 文本，剥掉目标服务端不认识的 SET，再用 psql
+# ON_ERROR_STOP=1 执行」：真正的恢复错误仍然在第一步就硬失败，不会被动吞掉。
+$restoreSqlText = [System.IO.File]::ReadAllText($restoreSql)
+if ($restoreSqlText -match '(?m)^SET transaction_timeout') {
+    # 走 stderr：脚本的 stdout 契约是「最后一行 JSON」，e2e 直接 JSON.parse 它。
+    [Console]::Error.WriteLine('[drill] 3/5 备份由更新版 pg_dump 生成，恢复前剥掉 session 级 SET transaction_timeout')
+    $restoreSqlText = ($restoreSqlText -split "`n" | Where-Object { $_ -notmatch '^SET transaction_timeout' }) -join "`n"
+    [System.IO.File]::WriteAllText($restoreSql, $restoreSqlText)
+}
+& $psql -h $PgHost -p $PgPort -U $PgUser -d $ScratchDatabase -q -v ON_ERROR_STOP=1 -f $restoreSql | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "恢复数据失败（exit $LASTEXITCODE）" }
+Add-Step 'restore database' ((Get-Date) - $t).TotalSeconds
 
 $t = Get-Date
 if ($objectsPresent) {

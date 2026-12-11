@@ -15,7 +15,8 @@
 #   DATABASE_URL=postgresql://app:app@127.0.0.1:5432/learning \
 #     OBJECTS_DIR=/var/lib/personal-ai/data/objects bash deploy/scripts/drill_restore.sh
 #
-# 依赖：pg_dump / pg_restore / psql（同版本）、tar、gzip。
+# 依赖：pg_dump / pg_restore / psql（pg_dump 比目标服务端新时，脚本会剥掉恢复前
+#       不认识的 session 级 SET，如 PG17 的 transaction_timeout）、tar、gzip。
 # 输出：一行 JSON，含 ok / rpo_seconds / rto_seconds / revision / 各项校验。
 # =============================================================================
 set -euo pipefail
@@ -150,8 +151,24 @@ log "2/5 已注入失败（模拟一次发不出去的发布）"
 log "3/5 建演练库 $SCRATCH_DB 并恢复"
 psql_do postgres "DROP DATABASE IF EXISTS $SCRATCH_DB WITH (FORCE);" >/dev/null 2>&1 || true
 psql_do postgres "CREATE DATABASE $SCRATCH_DB;" >/dev/null || die "创建演练库失败"
-pg_restore -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$SCRATCH_DB" --no-owner --no-privileges "$DUMP_FILE" \
-    || die "pg_restore 失败"
+# 备份与目标服务端可能**版本不同**：pg_dump ≥17 会在文件头写
+# ``SET transaction_timeout = 0;``（该 GUC 17 才引入）。往 16 服务端恢复时
+# pg_restore 会报 ``unrecognized configuration parameter`` 并整体失败，而这一行
+# 只是会话级默认值，剥掉不改变任何数据/结构。
+# 所以恢复走「先转成 SQL 文本，剥掉目标服务端不认识的 SET，再用 psql
+# ON_ERROR_STOP=1 执行」：真正的恢复错误仍然在第一步就硬失败，不会被动吞掉。
+restore_sql="$BACKUP_DIR/drill-restore.sql"
+pg_restore -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" --no-owner --no-privileges \
+    --file="$restore_sql" "$DUMP_FILE" || die "pg_restore 解析备份失败（dump 与 pg_restore 版本不兼容？）"
+if grep -q '^SET transaction_timeout' "$restore_sql"; then
+    log "3/5 备份由更新版 pg_dump 生成，恢复前剥掉 session 级 SET transaction_timeout"
+    sed '/^SET transaction_timeout/d' "$restore_sql" > "$restore_sql.tmp" \
+        && mv "$restore_sql.tmp" "$restore_sql"
+fi
+# ``-q`` 只压掉命令标签，压不住 `SELECT set_config(...)` 这类查询结果行；把 stdout
+# 丢掉，否则这些行会混进脚本最后那行 JSON（e2e 直接 JSON.parse 它）。
+psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$SCRATCH_DB" \
+    -q -v ON_ERROR_STOP=1 -f "$restore_sql" >/dev/null || die "恢复数据失败"
 
 if [ "$objects_present" -eq 1 ]; then
     tar -xzf "$OBJECTS_ARCHIVE" -C "$RESTORE_DIR" || die "附件解包失败"

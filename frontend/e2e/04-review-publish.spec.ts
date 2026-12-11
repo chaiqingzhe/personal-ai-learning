@@ -88,7 +88,8 @@ test.describe('审核发布', () => {
     });
     const items = (await queueResponse.json()).items as Contribution[];
     const anyContribution = items.find((item) => item.source_question_id === fx.questions.middle_personal);
-    test.skip(!anyContribution, '本轮没有可用的稿件');
+    // 这里不能 test.skip：队列为空/字段变化正是要抓的回归，跳过会把它伪装成通过。
+    expect(anyContribution, '权限边界用例需要一条可审核的稿件').toBeTruthy();
 
     const review = await request.post(
       `${API}/questions/contributions/${anyContribution!.contribution_id}/review`,

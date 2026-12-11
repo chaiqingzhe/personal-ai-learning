@@ -21,6 +21,7 @@ export interface Fixtures {
     middle_published: string;
     middle_pending: string;
     college_published: string;
+    middle_personal: string;
   };
 }
 

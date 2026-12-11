@@ -36,6 +36,25 @@ import bcrypt
 _NS = uuid.UUID("6f1a4c1e-6b0a-4b1e-9d3f-2c7d5a9e4b21")
 
 DEFAULT_DSN = "postgresql://app:app@127.0.0.1:55432/learning"
+
+
+def _env_dsn() -> str:
+    """DSN 解析顺序：命名参数 > B4_PG_DSN > E2E_DATABASE_URL > APP_DATABASE_URL > 本机默认。
+
+    CI 里 PostgreSQL 跑在 5432，只设置了 ``E2E_DATABASE_URL``；种子脚本若只认
+    本机 55432，seed 步骤会直接连不上。这里补上环境变量回退，并剥掉
+    SQLAlchemy 的 ``+asyncpg`` 驱动后缀（asyncpg 只接受 postgresql://）。
+    """
+    for key in ("B4_PG_DSN", "E2E_DATABASE_URL", "APP_DATABASE_URL"):
+        value = os.environ.get(key)
+        if value:
+            return (
+                value.replace("postgresql+asyncpg://", "postgresql://")
+                .replace("postgresql+psycopg://", "postgresql://")
+            )
+    return DEFAULT_DSN
+
+
 PASSWORD = "B4e2e!pass"
 
 EMAIL_DOMAIN = "b4.test"
@@ -109,6 +128,11 @@ def _question(
 
 async def _reset(conn: asyncpg.Connection) -> None:
     """删除上一轮种子数据（只限本脚本命名空间）。"""
+
+    # 上一轮的审核用例会产出 scope=public 的题；数据库触发器默认禁止删公共题
+    # （guard_public_questions 的提示就是在同一事务里 SET LOCAL 打开管理开关）。
+    # 这是测试夹具的重建，不是业务删除，所以显式走这个受控口子。
+    await conn.execute("SET LOCAL app.allow_public_question_admin = 'on'")
 
     emails = [TEACHER_EMAIL, MIDDLE_EMAIL, COLLEGE_EMAIL]
     user_ids = [USER_TEACHER_ID, USER_MIDDLE_ID, USER_COLLEGE_ID]
@@ -302,7 +326,7 @@ async def _seed(conn: asyncpg.Connection) -> dict[str, Any]:
 async def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--write-fixtures", action="store_true")
-    parser.add_argument("--dsn", default=os.environ.get("B4_PG_DSN", DEFAULT_DSN))
+    parser.add_argument("--dsn", default=_env_dsn())
     args = parser.parse_args()
 
     conn = await asyncpg.connect(args.dsn)

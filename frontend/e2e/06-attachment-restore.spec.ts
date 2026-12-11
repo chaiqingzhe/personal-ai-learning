@@ -24,7 +24,19 @@ import { API, auth, spaceToken } from './support/fixtures';
  */
 const run = promisify(execFile);
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const DRILL = join(REPO_ROOT, 'deploy', 'scripts', 'drill_restore.ps1');
+const IS_WINDOWS = process.platform === 'win32';
+// 两个平台实现同一套流程：Windows 开发机用 .ps1，Linux/CI 用 .sh。
+const DRILL = join(
+  REPO_ROOT,
+  'deploy',
+  'scripts',
+  IS_WINDOWS ? 'drill_restore.ps1' : 'drill_restore.sh',
+);
+
+// 演练脚本连的库必须和 webServer 起的那套一致；CI 用 E2E_DATABASE_URL 覆盖端口。
+const DRILL_DATABASE_URL = (
+  process.env.E2E_DATABASE_URL ?? 'postgresql+asyncpg://app:app@127.0.0.1:55432/learning'
+).replace(/^postgresql\+(asyncpg|psycopg):\/\//, 'postgresql://');
 
 interface DrillReport {
   ok: boolean;
@@ -34,7 +46,7 @@ interface DrillReport {
   checks: {
     revision: string;
     questions: number;
-    ingestion_documents: number;
+    source_documents: number | null;
     spaces: number;
     objects_restored: number;
     objects_checksum_match: number;
@@ -43,6 +55,26 @@ interface DrillReport {
   };
   dump_file: string;
   objects_archive: string;
+}
+
+/** 跑一次恢复演练；参数名与两个平台脚本的入参对齐，输出都解析成同一个 DrillReport。 */
+function runDrill(options: { objectsDir: string; frontendDist?: string }) {
+  const { objectsDir, frontendDist } = options;
+  if (IS_WINDOWS) {
+    const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', DRILL, '-ObjectsDir', objectsDir];
+    if (frontendDist) args.push('-FrontendDist', frontendDist);
+    return run('powershell.exe', args, { cwd: REPO_ROOT, maxBuffer: 4 * 1024 * 1024 });
+  }
+  return run('bash', [DRILL], {
+    cwd: REPO_ROOT,
+    maxBuffer: 4 * 1024 * 1024,
+    env: {
+      ...process.env,
+      DATABASE_URL: DRILL_DATABASE_URL,
+      OBJECTS_DIR: objectsDir,
+      FRONTEND_DIST: frontendDist ?? join(REPO_ROOT, 'frontend', 'dist'),
+    },
+  });
 }
 
 test.describe('带附件的备份与恢复', () => {
@@ -82,21 +114,10 @@ test.describe('带附件的备份与恢复', () => {
     expect(createHash('sha256').update(readFileSync(objectPath)).digest('hex')).toBe(expectedSha);
 
     // ---- 3. 恢复演练
-    const { stdout } = await run(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        DRILL,
-        '-ObjectsDir',
-        objectsDir,
-        '-FrontendDist',
-        join(REPO_ROOT, 'frontend', 'dist'),
-      ],
-      { cwd: REPO_ROOT, maxBuffer: 4 * 1024 * 1024 },
-    );
+    const { stdout } = await runDrill({
+      objectsDir,
+      frontendDist: join(REPO_ROOT, 'frontend', 'dist'),
+    });
     const report = JSON.parse(stdout.trim()) as DrillReport;
 
     // ---- 4. 结论断言
@@ -137,11 +158,9 @@ test.describe('带附件的备份与恢复', () => {
     });
     expect(created.status()).toBe(201);
 
-    const { stdout } = await run(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', DRILL, '-ObjectsDir', join(REPO_ROOT, 'backend', 'data', 'objects')],
-      { cwd: REPO_ROOT, maxBuffer: 4 * 1024 * 1024 },
-    );
+    const { stdout } = await runDrill({
+      objectsDir: join(REPO_ROOT, 'backend', 'data', 'objects'),
+    });
     const report = JSON.parse(stdout.trim()) as DrillReport;
     expect(report.objects_archive).toBeTruthy();
     expect(existsSync(report.objects_archive), '附件归档未生成').toBe(true);

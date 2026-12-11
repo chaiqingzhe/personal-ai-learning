@@ -736,6 +736,15 @@ async def publish_question(
 
 
 # ------------------------------------------------------------------ single item
+async def _owns_question(ctx: RequestContext, record: Any) -> bool:
+    """作者本人可以看自己的题（含草稿），与他人无关。"""
+
+    return ctx.user_id is not None and ctx.user_id in (
+        record.created_by,
+        record.owner_user_id,
+    )
+
+
 @router.get("/{question_id}", response_model=QuestionOut)
 async def get_question(
     question_id: UUID,
@@ -743,7 +752,20 @@ async def get_question(
     service: SqlQuestionBankService = Depends(get_question_service),
     view: str = Query(default="default", pattern="^(default|student)$"),
 ) -> QuestionOut:
+    """单题投影。
+
+    B4-D1/D2：默认视图按调用者收口——非教师/管理员且非作者时返回 student 视图
+    （``answer`` / ``solution_steps`` 置空）；未发布的题对这些人按「不存在」处理，
+    与列表口径一致，避免「列表擦干净、单条漏答案」。
+    """
+
     record = await service.get_question_record(ctx, question_id)
+    owner = await _owns_question(ctx, record)
+    if not owner and not await service.can_curate_questions(ctx):
+        if record.status != "published":
+            raise NotFound("question_not_found", "题目不存在")
+        if view == "default":
+            view = "student"
     return _question_out(record, view=view)
 
 

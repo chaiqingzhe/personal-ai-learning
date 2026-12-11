@@ -135,15 +135,15 @@ export default function QuestionDetailPage(): ReactElement {
           </div>
         ) : null}
 
-        <details className="fold">
-          <summary className="fold__summary">
-            标准答案
-            <span className="muted">（默认折叠；先自己想一想）</span>
-          </summary>
-          <div className="fold__body">
-            {answers.length === 0 ? (
-              <p className="muted">该题未提供标准答案，练习时需要自评。</p>
-            ) : (
+        {/* B4-D1：学员请求走 student 投影，answer/solution_steps 被擦空；
+            空答案时整块折叠区不渲染，避免用标题把「有标准答案」暗示出来。 */}
+        {answers.length > 0 ? (
+          <details className="fold">
+            <summary className="fold__summary">
+              标准答案
+              <span className="muted">（默认折叠；先自己想一想）</span>
+            </summary>
+            <div className="fold__body">
               <dl className="q-meta">
                 {answers.map((entry) => (
                   <div key={entry.key}>
@@ -152,27 +152,25 @@ export default function QuestionDetailPage(): ReactElement {
                   </div>
                 ))}
               </dl>
-            )}
-          </div>
-        </details>
+            </div>
+          </details>
+        ) : null}
 
-        <details className="fold">
-          <summary className="fold__summary">
-            解析步骤
-            <span className="muted">（{steps.length} 步）</span>
-          </summary>
-          <div className="fold__body">
-            {steps.length === 0 ? (
-              <p className="muted">暂无解析。</p>
-            ) : (
+        {steps.length > 0 ? (
+          <details className="fold">
+            <summary className="fold__summary">
+              解析步骤
+              <span className="muted">（{steps.length} 步）</span>
+            </summary>
+            <div className="fold__body">
               <ol className="q-steps">
                 {steps.map((step, index) => (
                   <li key={index}>{step}</li>
                 ))}
               </ol>
-            )}
-          </div>
-        </details>
+            </div>
+          </details>
+        ) : null}
 
         <p className="q-id mono">question_id: {question.question_id}</p>
       </article>

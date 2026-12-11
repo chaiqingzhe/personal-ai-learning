@@ -6,9 +6,11 @@ import { API, auth, loadFixtures, spaceToken } from './support/fixtures';
  * ② 取题防泄题。
  *
  * 发布验收的硬要求：**学员侧拿到的题不能带标准答案**。
- * 这里从两个角度验：
+ * 这里从三个角度验：
  *   - 接口契约：``view=student`` 下 ``answer`` / ``solution_steps`` 必须为空；
- *   - 页面渲染：题详情页不能把标准答案直接摊在学员面前（已知缺陷先标 xfail）。
+ *   - 单题详情：学员默认视图同样擦除答案（B4-D1 已修，见后端
+ *     ``GET /questions/{id}`` 的角色收口）；
+ *   - 未发布题：学员按 ID 直取按「不存在」处理（B4-D2）。
  */
 test.describe('取题防泄题', () => {
   test('学员视图的取题响应不含答案与解题步骤', async ({ request }) => {
@@ -44,11 +46,7 @@ test.describe('取题防泄题', () => {
     expect(withAnswer.length).toBeGreaterThan(0);
   });
 
-  test('题目详情页对学员展示标准答案（已知缺陷，标记为预期失败）', async ({ page }) => {
-    test.fail(
-      true,
-      'B4-D1：/questions/:id 目前对所有角色都渲染答案区，B2 已知问题；修好后删除本标记即为回归保护。',
-    );
+  test('题目详情页对学员不展示标准答案（B4-D1 回归保护）', async ({ page }) => {
     const fx = loadFixtures();
 
     await page.goto('/login');
@@ -59,5 +57,16 @@ test.describe('取题防泄题', () => {
     await page.goto(`/questions/${fx.questions.middle_published}`, { waitUntil: 'networkidle' });
     await expect(page.locator('body')).not.toContainText('标准答案');
     await expect(page.locator('body')).not.toContainText('解题步骤');
+  });
+
+  test('学员按 ID 直取未发布题返回 404（B4-D2 回归保护）', async ({ request }) => {
+    const fx = loadFixtures();
+    const token = await spaceToken(request, 'middle');
+
+    const response = await request.get(`${API}/questions/${fx.questions.middle_pending}`, {
+      headers: auth(token),
+    });
+    expect(response.status()).toBe(404);
+    expect(await response.text()).not.toContain('answer');
   });
 });

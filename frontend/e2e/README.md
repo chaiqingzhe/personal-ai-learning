@@ -39,14 +39,17 @@ pnpm e2e:report          # 打开上一次的 HTML 报告（CI 里才生成）
 后端由 `backend/scripts/serve_e2e.py` 启动：和 `uvicorn app.main:app` 唯一区别是把登录失败限流阈值
 放宽到 1000（限流代码照跑，只是不会在反复重跑时把替身账号锁死 15 分钟）。
 
-## 已知缺陷（用 `test.fail()` 标成预期失败，修好后会变红提醒去掉标记）
+## 回归保护（原已知缺陷，已修复并转成正常断言）
 
-* **B4-D1** 题目详情页对学员渲染「标准答案 / 解题步骤」。列表与 API 都擦干净了，只有详情页没有。
-  修复点：详情页按角色隐藏答案区（与 `GET /questions?view=student` 同一套口径）。
+* **B4-D1** 题目详情页曾对学员渲染「标准答案 / 解题步骤」。`GET /questions/{id}` 已按角色收口，
+  `02-no-answer-leak.spec.ts` 用正常断言守住，不再有 `test.fail()` 标记。
+* **B4-D2** 学员曾能按 ID 直取未发布题。现在按「不存在」返回 404，同一组用例守住。
 
 ## 注意
 
 * 用例串行（`workers: 1`）：第 4 组会改题库状态，并行会让断言随机竞态。
 * 端口被占时 `reuseExistingServer` 会复用已在跑的服务——如果你手动起过一个**未放宽限流**的后端，
   连跑多次可能遇到 429；重启那个后端即可。
+* 恢复演练按平台分派：Windows 调 `deploy/scripts/drill_restore.ps1`，Linux/CI 调 `drill_restore.sh`；
+  两者输出同一份 JSON（`ok/revision/rpo_seconds/rto_seconds/checks`），用例只解析这一份契约。
 * Windows 上默认用系统 Edge（`channel: 'msedge'`）；Linux/CI 用 `pnpm exec playwright install chromium`。

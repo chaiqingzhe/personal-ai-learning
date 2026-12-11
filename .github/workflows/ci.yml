@@ -443,6 +443,11 @@ jobs:
         working-directory: frontend
         run: pnpm build
 
+      # 恢复演练用 pg_dump / pg_restore（06 组在 Linux 上走 drill_restore.sh）。
+      # runner 镜像自带的版本随镜像漂移，这里显式装一次，避免「换个镜像就红」。
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
       - name: Run E2E
         working-directory: frontend
         run: pnpm e2e

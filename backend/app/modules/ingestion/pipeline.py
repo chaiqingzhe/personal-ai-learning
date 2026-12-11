@@ -499,11 +499,13 @@ class DocumentPipeline(DocumentParser):
         *,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[DocumentRecord]:
+    ) -> tuple[list[DocumentRecord], int]:
+        """Return one page of documents plus the unpaginated total (UX-P2-7)."""
         space_id = _require_space(ctx)
         async with self._db.session() as session:
             rows = await repo.list_documents(session, space_id, limit=limit, offset=offset)
-            return [DocumentRecord.from_document(row) for row in rows]
+            total = await repo.count_documents(session, space_id)
+            return [DocumentRecord.from_document(row) for row in rows], total
 
     # ------------------------------------------------------------------ tasks
     async def enqueue(

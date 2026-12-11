@@ -1,0 +1,66 @@
+{
+  "items": [
+    {
+      "idempotency_key": "cmmlu:accounting:demo:1",
+      "scope": "public",
+      "stage_tag": "college",
+      "subject": "professional_accounting",
+      "question_type": "choice",
+      "stem": "“预收账款”账户期末余额为多少？",
+      "options": [
+        {"key": "A", "text": "50 000 元"},
+        {"key": "B", "text": "150 000 元"},
+        {"key": "C", "text": "100 000 元"},
+        {"key": "D", "text": "250 000 元"}
+      ],
+      "answer": {"value": "B"},
+      "solution_steps": [],
+      "difficulty": null,
+      "knowledge_point_ids": ["22222222-2222-2222-2222-222222222222"],
+      "status": "pending",
+      "source": "import",
+      "source_ref": {
+        "dataset": "CMMLU",
+        "source_type": "real_exam",
+        "grade": "大学",
+        "edition": "通用",
+        "chapter": "专业会计",
+        "license": "CC-BY-NC-4.0"
+      },
+      "resource_ref": {
+        "kind": "pdf",
+        "path": "docs/college/accounting.pdf",
+        "locator": {"page": 12, "heading": null, "bbox": null, "precision": "page"},
+        "size_bytes": 31457280,
+        "oversize": true,
+        "hint": "超过默认 20 MiB 上传上限，需按章拆分"
+      },
+      "related_resources": [
+        {
+          "kind": "markdown",
+          "path": "docs/college/notes.md",
+          "locator": {"heading": "第二章 会计要素", "bbox": null, "precision": "section"},
+          "hint": "页标题只作页级定位，不伪造 bbox"
+        }
+      ]
+    },
+    {
+      "idempotency_key": "cmmlu:accounting:demo:2",
+      "scope": "public",
+      "stage_tag": "middle",
+      "subject": "professional_accounting",
+      "question_type": "choice",
+      "stem": "学段与目录/manifest 不一致的题：1+1 等于多少？",
+      "options": [
+        {"key": "A", "text": "2"},
+        {"key": "B", "text": "3"}
+      ],
+      "answer": {"value": "A"},
+      "solution_steps": [],
+      "knowledge_point_ids": [],
+      "status": "pending",
+      "source": "import",
+      "source_ref": {"dataset": "CMMLU", "grade": "大学", "edition": "通用", "chapter": "专业会计"}
+    }
+  ]
+}

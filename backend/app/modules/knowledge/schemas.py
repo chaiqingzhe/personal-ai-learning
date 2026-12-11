@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 RelationType = Literal["prerequisite", "unknown"]
+ReviewStatus = Literal["pending", "approved", "rejected"]
 CapabilityLayer = Literal[
     "knowledge",
     "skill",
@@ -343,6 +344,46 @@ class ChunkLinkResponse(_Response):
     links: list[ChunkLinkItem] = Field(default_factory=list)
 
 
+# --------------------------------------------------------------------------
+# Explicit node ↔ question mapping (A2)
+# --------------------------------------------------------------------------
+class NodeQuestionLinkRequest(_Request):
+    """Only question UUIDs are accepted; question bodies stay in their module."""
+
+    question_ids: list[UUID] = Field(min_length=1, max_length=100)
+    space_id: UUID | None = None
+    locator: str | None = Field(default=None, max_length=512)
+    review_status: ReviewStatus = "pending"
+
+
+class NodeQuestionWriteResponse(_Response):
+    node_id: UUID
+    created: int = 0
+    existing: int = 0
+    invalid_question_ids: list[str] = Field(default_factory=list)
+    missing_questions: list[UUID] = Field(default_factory=list)
+    missing_nodes: list[UUID] = Field(default_factory=list)
+    question_ids: list[UUID] = Field(default_factory=list)
+
+
+class NodeQuestionItem(_Response):
+    question_id: UUID
+    locator: str | None = None
+    review_status: str = "pending"
+    source_ref: str | None = None
+    created_at: datetime | None = None
+
+
+class NodeQuestionsResponse(_Response):
+    node_id: UUID
+    items: list[NodeQuestionItem] = Field(default_factory=list)
+
+
+class QuestionNodesResponse(_Response):
+    question_id: UUID
+    node_ids: list[UUID] = Field(default_factory=list)
+
+
 __all__ = [
     "CapabilityCreate",
     "CapabilityLayer",
@@ -373,8 +414,14 @@ __all__ = [
     "KnowledgeNodeOut",
     "KnowledgeNodeUpdate",
     "MAX_PAGE",
+    "NodeQuestionItem",
+    "NodeQuestionLinkRequest",
+    "NodeQuestionsResponse",
+    "NodeQuestionWriteResponse",
     "PrerequisiteResponse",
     "QuestionCapabilitiesResponse",
     "QuestionCapabilityItem",
+    "QuestionNodesResponse",
     "RelationType",
+    "ReviewStatus",
 ]

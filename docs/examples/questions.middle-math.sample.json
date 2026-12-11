@@ -1,0 +1,120 @@
+{
+  "items": [
+    {
+      "idempotency_key": "sample-middle-math-001",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "|-3| 的值是（ ）。",
+      "options": [
+        { "key": "A", "text": "-3" },
+        { "key": "B", "text": "3" },
+        { "key": "C", "text": "0" },
+        { "key": "D", "text": "1/3" }
+      ],
+      "answer": { "value": "B" },
+      "solution_steps": [{ "step": 1, "text": "绝对值表示数轴上到原点的距离，|-3|=3。" }],
+      "difficulty": 0.1,
+      "source_ref": { "batch": "sample-middle-math" }
+    },
+    {
+      "idempotency_key": "sample-middle-math-002",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "解方程 2x + 3 = 7，x =（ ）。",
+      "options": [
+        { "key": "A", "text": "1" },
+        { "key": "B", "text": "2" },
+        { "key": "C", "text": "3" },
+        { "key": "D", "text": "4" }
+      ],
+      "answer": { "value": "B" },
+      "solution_steps": [{ "step": 1, "text": "2x = 4，所以 x = 2。" }],
+      "difficulty": 0.15,
+      "source_ref": { "batch": "sample-middle-math" }
+    },
+    {
+      "idempotency_key": "sample-middle-math-003",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "下列哪个式子等于 (a+b)²（ ）。",
+      "options": [
+        { "key": "A", "text": "a² + b²" },
+        { "key": "B", "text": "a² + 2ab + b²" },
+        { "key": "C", "text": "a² - 2ab + b²" },
+        { "key": "D", "text": "2ab" }
+      ],
+      "answer": { "value": "B" },
+      "solution_steps": [{ "step": 1, "text": "完全平方公式：(a+b)² = a² + 2ab + b²。" }],
+      "difficulty": 0.25,
+      "source_ref": { "batch": "sample-middle-math" }
+    },
+    {
+      "idempotency_key": "sample-middle-math-004",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "不等式 x - 1 > 2 的解集是（ ）。",
+      "options": [
+        { "key": "A", "text": "x > 1" },
+        { "key": "B", "text": "x > 3" },
+        { "key": "C", "text": "x < 3" },
+        { "key": "D", "text": "x ≥ 3" }
+      ],
+      "answer": { "value": "B" },
+      "solution_steps": [{ "step": 1, "text": "两边同加 1 得 x > 3。" }],
+      "difficulty": 0.2,
+      "source_ref": { "batch": "sample-middle-math" }
+    },
+    {
+      "idempotency_key": "sample-middle-math-005",
+      "subject": "math",
+      "question_type": "fill",
+      "stem": "解方程组 x + y = 5，x - y = 1，得 ____。",
+      "answer": { "value": "x=3，y=2", "expected": "x=3，y=2" },
+      "solution_steps": [{ "step": 1, "text": "两式相加得 2x = 6，x = 3；代回得 y = 2。" }],
+      "difficulty": 0.35,
+      "source_ref": { "batch": "sample-middle-math" }
+    },
+    {
+      "idempotency_key": "sample-middle-math-006",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "点 (3, -2) 在平面直角坐标系的第几象限（ ）。",
+      "options": [
+        { "key": "A", "text": "第一象限" },
+        { "key": "B", "text": "第二象限" },
+        { "key": "C", "text": "第三象限" },
+        { "key": "D", "text": "第四象限" }
+      ],
+      "answer": { "value": "D" },
+      "solution_steps": [{ "step": 1, "text": "横坐标为正、纵坐标为负，位于第四象限。" }],
+      "difficulty": 0.15,
+      "source_ref": { "batch": "sample-middle-math" }
+    },
+    {
+      "idempotency_key": "sample-middle-math-007",
+      "subject": "math",
+      "question_type": "simple_calc",
+      "stem": "直角三角形的两条直角边分别为 3 和 4，求斜边长。",
+      "answer": { "value": "5" },
+      "solution_steps": [{ "result": "5", "text": "由勾股定理 √(3²+4²)=√25=5。" }],
+      "difficulty": 0.2,
+      "source_ref": { "batch": "sample-middle-math" }
+    },
+    {
+      "idempotency_key": "sample-middle-math-008",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "方程 x² - 5x + 6 = 0 的解是（ ）。",
+      "options": [
+        { "key": "A", "text": "x=2 或 x=3" },
+        { "key": "B", "text": "x=-2 或 x=-3" },
+        { "key": "C", "text": "x=1 或 x=6" },
+        { "key": "D", "text": "x=5 或 x=6" }
+      ],
+      "answer": { "value": "A" },
+      "solution_steps": [{ "step": 1, "text": "因式分解 (x-2)(x-3)=0，得 x=2 或 x=3。" }],
+      "difficulty": 0.3,
+      "source_ref": { "batch": "sample-middle-math" }
+    }
+  ]
+}

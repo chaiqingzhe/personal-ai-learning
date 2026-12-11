@@ -9,10 +9,36 @@ the already-normalized nodes.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from app.kernel.contracts.document import BBox, DocNode
+
+#: Scan placeholders are not body text. A scanned page (or a Markdown note that
+#: only says it is a scan) must never enter the retrieval index; the pipeline
+#: reports ``needs_cloud_parse`` instead of inventing content.
+_SCAN_PLACEHOLDER_RES = (
+    # "此页为扫描件…" / "本文件是影印件"
+    re.compile(
+        r"^\s*[（(\[【]?\s*(?:此页|本页|该页|此文件|本文件)\s*(?:为|是|系)?\s*"
+        r"(?:扫描件|扫描图片|影印件|图片扫描)[^。\n]{0,24}"
+        r"\s*[)）\]】]?\s*[。.]?\s*$"
+    ),
+    # "扫描件/无文本层" — a scan marker *and* a no-text marker on one short line.
+    re.compile(
+        r"^\s*[（(\[【]?\s*(?:扫描件|扫描图片|影印件|图片扫描)\s*[)）\]】]?"
+        r"\s*[/／、,，]?\s*(?:无文本(?:层)?|无文字|无文本内容|无法提取文字)"
+        r"[^。\n]{0,12}\s*[。.]?\s*$"
+    ),
+    # "此页无文本"
+    re.compile(
+        r"^\s*[（(\[【]?\s*(?:此页|本页|该页|此文件|本文件)\s*"
+        r"(?:无文本(?:层)?|无文字|无文本内容)[^。\n]{0,12}"
+        r"\s*[)）\]】]?\s*[。.]?\s*$"
+    ),
+)
+_SCAN_PLACEHOLDER_MAX_CHARS = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +49,7 @@ class ChunkDraft:
     title: str | None
     source_page: int | None
     source_bbox: BBox | None
+    locator_precision: str = "page"
 
 
 def build_chunks(
@@ -43,7 +70,7 @@ def build_chunks(
     seen: set[str] = set()
     for node in nodes:
         content = _normalize(node.content)
-        if not content:
+        if not content or _is_scan_placeholder(content):
             continue
         chunk_type = _chunk_type(
             node.node_type,
@@ -51,6 +78,10 @@ def build_chunks(
             latex_heavy=latex_heavy,
             latex_chunk_type=latex_chunk_type,
         )
+        source_page = (
+            node.source_page if node.source_page is not None else node.page_no
+        )
+        locator_precision = _locator_precision(node, source_page=source_page)
         for piece in _split(content, max_chars, overlap_chars):
             normalized_piece = piece.strip()
             if not normalized_piece:
@@ -65,11 +96,45 @@ def build_chunks(
                     content_hash=digest,
                     chunk_type=chunk_type,
                     title=title,
-                    source_page=node.source_page if node.source_page is not None else node.page_no,
+                    source_page=source_page,
                     source_bbox=node.source_bbox,
+                    locator_precision=locator_precision,
                 )
             )
     return drafts
+
+
+def _is_scan_placeholder(content: str) -> bool:
+    """True only for a short line that *is* a scan placeholder, not a mention."""
+
+    stripped = content.strip()
+    if not stripped or len(stripped) > _SCAN_PLACEHOLDER_MAX_CHARS:
+        return False
+    return any(pattern.match(stripped) for pattern in _SCAN_PLACEHOLDER_RES)
+
+
+def _locator_precision(node: DocNode, *, source_page: int | None) -> str:
+    """Report how precisely the source location is known; never fake a bbox.
+
+    * ``bbox`` — the parser returned real coordinates;
+    * ``item`` — an exam item/option (``question_no`` / ``option_label``) with
+      page-level provenance;
+    * ``section`` — a heading anchor (Markdown chapter title) with page-level
+      provenance and no bbox;
+    * ``page`` — body text with a page number;
+    * ``file`` — the parser could only attribute the chunk to the file.
+    """
+
+    if node.source_bbox is not None:
+        return "bbox"
+    metadata = node.metadata or {}
+    if metadata.get("question_no") is not None or metadata.get("option_label") is not None:
+        return "item"
+    if source_page is None:
+        return "file"
+    if (node.node_type or "").lower() == "heading":
+        return "section"
+    return "page"
 
 
 def _normalize(content: str) -> str:

@@ -1,0 +1,120 @@
+{
+  "items": [
+    {
+      "idempotency_key": "sample-college-math-001",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "lim(x→2) x² 的值是（ ）。",
+      "options": [
+        { "key": "A", "text": "2" },
+        { "key": "B", "text": "3" },
+        { "key": "C", "text": "4" },
+        { "key": "D", "text": "不存在" }
+      ],
+      "answer": { "value": "C" },
+      "solution_steps": [{ "step": 1, "text": "多项式在 x=2 处连续，直接代入得 4。" }],
+      "difficulty": 0.2,
+      "source_ref": { "batch": "sample-college-math", "note": "示例数据，可整批归档" }
+    },
+    {
+      "idempotency_key": "sample-college-math-002",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "lim(x→0) sin x / x 的值是（ ）。",
+      "options": [
+        { "key": "A", "text": "0" },
+        { "key": "B", "text": "1" },
+        { "key": "C", "text": "无穷大" },
+        { "key": "D", "text": "不存在" }
+      ],
+      "answer": { "value": "B" },
+      "solution_steps": [{ "step": 1, "text": "这是第一个重要极限。" }],
+      "difficulty": 0.25,
+      "source_ref": { "batch": "sample-college-math" }
+    },
+    {
+      "idempotency_key": "sample-college-math-003",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "函数 f(x)=x³ 的导数是（ ）。",
+      "options": [
+        { "key": "A", "text": "3x²" },
+        { "key": "B", "text": "x²" },
+        { "key": "C", "text": "3x" },
+        { "key": "D", "text": "x³/3" }
+      ],
+      "answer": { "value": "A" },
+      "solution_steps": [{ "step": 1, "text": "幂函数求导：(x^n)' = n·x^(n-1)。" }],
+      "difficulty": 0.2,
+      "source_ref": { "batch": "sample-college-math" }
+    },
+    {
+      "idempotency_key": "sample-college-math-004",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "定积分 ∫₀¹ 2x dx 的值是（ ）。",
+      "options": [
+        { "key": "A", "text": "1" },
+        { "key": "B", "text": "2" },
+        { "key": "C", "text": "1/2" },
+        { "key": "D", "text": "0" }
+      ],
+      "answer": { "value": "A" },
+      "solution_steps": [{ "step": 1, "text": "原函数 x²，代入上下限得 1²-0²=1。" }],
+      "difficulty": 0.3,
+      "source_ref": { "batch": "sample-college-math" }
+    },
+    {
+      "idempotency_key": "sample-college-math-005",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "矩阵 [[1,2],[3,4]] 的行列式是（ ）。",
+      "options": [
+        { "key": "A", "text": "-2" },
+        { "key": "B", "text": "2" },
+        { "key": "C", "text": "10" },
+        { "key": "D", "text": "-10" }
+      ],
+      "answer": { "value": "A" },
+      "solution_steps": [{ "step": 1, "text": "1×4 - 2×3 = -2。" }],
+      "difficulty": 0.3,
+      "source_ref": { "batch": "sample-college-math" }
+    },
+    {
+      "idempotency_key": "sample-college-math-006",
+      "subject": "math",
+      "question_type": "simple_calc",
+      "stem": "计算 sin(π/6) 的值。",
+      "answer": { "value": "1/2" },
+      "solution_steps": [{ "result": "1/2", "text": "sin(π/6) = sin 30° = 1/2。" }],
+      "difficulty": 0.2,
+      "source_ref": { "batch": "sample-college-math" }
+    },
+    {
+      "idempotency_key": "sample-college-math-007",
+      "subject": "math",
+      "question_type": "fill",
+      "stem": "计算 1/2 + 1/3 = ____。",
+      "answer": { "value": "5/6" },
+      "solution_steps": [{ "result": "5/6", "text": "通分：3/6 + 2/6 = 5/6。" }],
+      "difficulty": 0.15,
+      "source_ref": { "batch": "sample-college-math" }
+    },
+    {
+      "idempotency_key": "sample-college-math-008",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "函数 f(x)=eˣ 的导数是（ ）。",
+      "options": [
+        { "key": "A", "text": "eˣ" },
+        { "key": "B", "text": "x·eˣ" },
+        { "key": "C", "text": "ln x" },
+        { "key": "D", "text": "1/x" }
+      ],
+      "answer": { "value": "A" },
+      "solution_steps": [{ "step": 1, "text": "指数函数 eˣ 的导数仍是 eˣ。" }],
+      "difficulty": 0.2,
+      "source_ref": { "batch": "sample-college-math" }
+    }
+  ]
+}

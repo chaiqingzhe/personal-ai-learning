@@ -15,7 +15,9 @@ class CurriculumModule:
 
     name = "curriculum"
     version = "0.1.0"
-    depends_on: tuple[str, ...] = ("identity", "knowledge")
+    depends_on: tuple[str, ...] = ("identity", "knowledge", "attempts")
+    #: ``attempts`` 只用于读掌握度（``list_states``）；启动顺序上先于本模块，
+    #: 但运行时仍走 ``has()`` 探测——未装配时路径降级成 ``unavailable``。
     router: APIRouter | None = api_router
 
     def __init__(self) -> None:

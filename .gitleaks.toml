@@ -46,3 +46,12 @@ regexes = [
   '''dev-insecure-secret-change-me''',
   '''AKIAIOSFODNN7EXAMPLE''',
 ]
+
+[[allowlists]]
+description = "计算机网络课程笔记：JWT/OAuth/WebSocket 协议示例，非真实凭据"
+# 该笔记里有 JWT 结构示例、OAuth demo 的 access_token、WebSocket 握手的
+# Sec-WebSocket-Key 等协议演示值，都是课程示例而非可复用密钥。只放行这一
+# 个文件路径，不放行整个「学习资源库/」——那里将来出现真实凭据仍要报警。
+paths = [
+  '''^学习资源库/资料库/大学/通用/计算机网络/计算机网络笔记\.md$''',
+]

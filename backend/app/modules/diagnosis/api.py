@@ -107,6 +107,7 @@ def _answer_out(result: AnswerResult) -> AnswerOut:
         stop_reason=result.stop_reason,
         question_id=result.question_id,
         is_correct=result.is_correct,
+        grading_source=result.grading_source,
     )
 
 
@@ -192,7 +193,10 @@ async def answer(
         session_id,
         question_id=payload.question_id,
         is_correct=payload.is_correct,
+        submitted_answer=payload.submitted_answer,
         duration_ms=payload.duration_ms,
+        task_id=payload.task_id,
+        tutor_session_id=payload.tutor_session_id,
     )
     return _answer_out(result)
 

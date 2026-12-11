@@ -8,9 +8,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, status
 
 from app.kernel.contracts.context import RequestContext
-from app.kernel.errors import Forbidden, ServiceNotFound
+from app.kernel.errors import Forbidden, NotFound, ServiceNotFound
 from app.kernel.http.security import space_guard
 from app.modules.knowledge.contracts import KnowledgeGraphService
+from app.modules.knowledge.mapping import (
+    KnowledgeNodeQuestionStore,
+    QuestionLinkSpec,
+)
 from app.modules.knowledge.schemas import (
     CapabilityCreate,
     CapabilityLayer,
@@ -35,8 +39,13 @@ from app.modules.knowledge.schemas import (
     KnowledgeNodeListResponse,
     KnowledgeNodeOut,
     KnowledgeNodeUpdate,
+    NodeQuestionItem,
+    NodeQuestionLinkRequest,
+    NodeQuestionsResponse,
+    NodeQuestionWriteResponse,
     PrerequisiteResponse,
     QuestionCapabilitiesResponse,
+    QuestionNodesResponse,
 )
 from app.modules.knowledge.service import (
     DEFAULT_MAX_DEPTH,
@@ -89,6 +98,15 @@ def _graph(request: Request) -> KnowledgeGraphService:
         return _module_context(request).get_service(KnowledgeGraphService)
     except ServiceNotFound:  # pragma: no cover - startup registers it
         return SqlKnowledgeGraphService(request.app.state.db)
+
+
+def _mapping(request: Request) -> KnowledgeNodeQuestionStore:
+    """Resolve the node ↔ question store; fall back to the app database."""
+
+    try:
+        return _module_context(request).get_service(KnowledgeNodeQuestionStore)
+    except ServiceNotFound:  # pragma: no cover - startup registers it
+        return KnowledgeNodeQuestionStore(request.app.state.db)
 
 
 @router.get("/ping")
@@ -399,6 +417,104 @@ async def link_chunk(
         source=payload.source,
     )
     return ChunkLinkResponse.model_validate(result)
+
+
+# --------------------------------------------------------------------------
+# Explicit node ↔ question mapping (A2)
+# --------------------------------------------------------------------------
+@router.post(
+    "/nodes/{node_id}/questions",
+    response_model=NodeQuestionWriteResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def link_node_questions(
+    request: Request,
+    node_id: UUID,
+    payload: NodeQuestionLinkRequest,
+    ctx: EditorContext,
+) -> NodeQuestionWriteResponse:
+    """Idempotently map textbook-node UUIDs to question UUIDs.
+
+    Only question ids are stored; duplicates count as ``existing``, unparsable
+    ids are reported in ``invalid_question_ids`` (422 if the body itself is not
+    UUID-shaped), and an invisible/missing node is a 404.
+    """
+
+    if payload.space_id is not None and payload.space_id != ctx.space_id:
+        raise Forbidden(
+            "space_mismatch",
+            "请求空间与 X-Space-Id 不一致",
+            details={"space_id": str(payload.space_id)},
+        )
+    specs = [
+        QuestionLinkSpec(
+            question_id=question_id,
+            locator=payload.locator,
+            review_status=payload.review_status,
+        )
+        for question_id in payload.question_ids
+    ]
+    report = await _mapping(request).upsert_for_node(
+        ctx, node_id, specs, space_id=ctx.space_id
+    )
+    if report.missing_nodes:
+        raise NotFound(
+            "node_not_found",
+            "知识点不存在或在当前空间不可见",
+            details={"node_id": str(node_id)},
+        )
+    return NodeQuestionWriteResponse(
+        node_id=node_id,
+        created=report.created,
+        existing=report.existing,
+        invalid_question_ids=report.invalid_question_ids,
+        missing_questions=report.missing_questions,
+        missing_nodes=report.missing_nodes,
+        question_ids=report.stored_question_ids,
+    )
+
+
+@router.get(
+    "/nodes/{node_id}/questions",
+    response_model=NodeQuestionsResponse,
+)
+async def list_node_questions(
+    request: Request,
+    node_id: UUID,
+    ctx: RequireContext,
+) -> NodeQuestionsResponse:
+    """List question UUIDs mapped to a node (404 when the node is invisible)."""
+
+    await _graph(request).get_node(ctx, node_id)
+    rows = await _mapping(request).links_for_node(ctx, node_id)
+    return NodeQuestionsResponse(
+        node_id=node_id,
+        items=[
+            NodeQuestionItem(
+                question_id=row.question_id,
+                locator=row.locator,
+                review_status=row.review_status,
+                source_ref=row.source_ref,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ],
+    )
+
+
+@router.get(
+    "/questions/{question_id}/nodes",
+    response_model=QuestionNodesResponse,
+)
+async def question_nodes(
+    request: Request,
+    question_id: UUID,
+    ctx: RequireContext,
+) -> QuestionNodesResponse:
+    """Reverse lookup: nodes mapped to one question (space filtered)."""
+
+    node_ids = await _mapping(request).nodes_for_question(ctx, question_id)
+    return QuestionNodesResponse(question_id=question_id, node_ids=node_ids)
 
 
 # --------------------------------------------------------------------------

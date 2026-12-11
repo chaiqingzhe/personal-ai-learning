@@ -155,7 +155,8 @@ class AnswerResult:
     stopped: bool
     stop_reason: str | None
     question_id: UUID
-    is_correct: bool
+    is_correct: bool | None
+    grading_source: str = "objective_auto"
 
 
 class PriorSignalService(ABC):
@@ -201,8 +202,11 @@ class DiagnosisService(ABC):
         session_id: UUID,
         *,
         question_id: UUID,
-        is_correct: bool,
+        is_correct: bool | None = None,
+        submitted_answer: Any | None = None,
         duration_ms: int | None = None,
+        task_id: UUID | None = None,
+        tutor_session_id: UUID | None = None,
     ) -> AnswerResult: ...
 
     @abstractmethod

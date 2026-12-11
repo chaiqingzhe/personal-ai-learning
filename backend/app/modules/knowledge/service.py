@@ -37,6 +37,7 @@ from app.modules.knowledge.models import (
     KnowledgeChunkLink,
     KnowledgeEdge,
     KnowledgeNode,
+    KnowledgeNodeQuestion,
     QuestionCapabilityLink,
     SpaceGraphOverride,
 )
@@ -299,6 +300,7 @@ async def _lookup_nodes(
     codes = {code for _stage, code, _version in wanted}
     versions = {version for _stage, _code, version in wanted if version is not None}
     statement = select(KnowledgeNode).where(
+        KnowledgeNode.scope == "public",
         KnowledgeNode.stage_tag.in_(stages),
         KnowledgeNode.code.in_(codes),
     )
@@ -326,6 +328,7 @@ async def _lookup_nodes_by_code(
 ) -> list[KnowledgeNode]:
     rows = await session.scalars(
         select(KnowledgeNode).where(
+            KnowledgeNode.scope == "public",
             KnowledgeNode.code == code,
             _version_equals(KnowledgeNode.graph_version, graph_version),
         )
@@ -380,6 +383,7 @@ async def _other_versions(
                 KnowledgeNode.code,
                 KnowledgeNode.graph_version,
             ).where(
+                KnowledgeNode.scope == "public",
                 KnowledgeNode.stage_tag.in_(stages),
                 KnowledgeNode.code.in_(codes),
                 KnowledgeNode.graph_version.is_not(None),
@@ -530,6 +534,7 @@ async def _write_node_chunk(
                 code=spec.code,
                 name=spec.name,
                 description=spec.description,
+                scope="public",
                 ordinal=0 if spec.ordinal is None else int(spec.ordinal),
                 source_ref=spec.source_ref,
                 license_ref=spec.license_ref,
@@ -913,7 +918,17 @@ class SqlKnowledgeGraphService(KnowledgeGraphService):
             SpaceGraphOverride.space_id == space_id,
             SpaceGraphOverride.override_type == OVERRIDE_ADD,
         )
-        return ~and_(KnowledgeNode.id.in_(removed), KnowledgeNode.id.not_in(added))
+        # Course nodes are private to their own space; public concepts stay
+        # globally visible. Without this a course node of another space would
+        # leak into stage listings and prerequisite walks.
+        scope_clause = or_(
+            KnowledgeNode.scope == "public",
+            KnowledgeNode.space_id == space_id,
+        )
+        return and_(
+            scope_clause,
+            ~and_(KnowledgeNode.id.in_(removed), KnowledgeNode.id.not_in(added)),
+        )
 
     async def _overrides(
         self,
@@ -1010,6 +1025,7 @@ class SqlKnowledgeGraphService(KnowledgeGraphService):
         """
 
         statement = select(KnowledgeNode.graph_version).where(
+            KnowledgeNode.scope == "public",
             KnowledgeNode.stage_tag == stage_tag,
             KnowledgeNode.graph_version.is_not(None),
         )
@@ -1049,6 +1065,9 @@ class SqlKnowledgeGraphService(KnowledgeGraphService):
                 code=row.code,
                 name=row.name,
                 parent_id=row.parent_id,
+                scope=row.scope,
+                space_id=row.space_id,
+                topic_id=row.topic_id,
             )
 
     async def prerequisite_ids(
@@ -1113,6 +1132,7 @@ class SqlKnowledgeGraphService(KnowledgeGraphService):
                 # (stage_tag, code) in the requested version instead.
                 start_id = await session.scalar(
                     select(KnowledgeNode.id).where(
+                        KnowledgeNode.scope == "public",
                         KnowledgeNode.stage_tag == row.stage_tag,
                         KnowledgeNode.code == row.code,
                         KnowledgeNode.graph_version == version,
@@ -1246,7 +1266,14 @@ class SqlKnowledgeStore:
             SpaceGraphOverride.space_id == space_id,
             SpaceGraphOverride.override_type == OVERRIDE_ADD,
         )
-        return ~and_(KnowledgeNode.id.in_(removed), KnowledgeNode.id.not_in(added))
+        scope_clause = or_(
+            KnowledgeNode.scope == "public",
+            KnowledgeNode.space_id == space_id,
+        )
+        return and_(
+            scope_clause,
+            ~and_(KnowledgeNode.id.in_(removed), KnowledgeNode.id.not_in(added)),
+        )
 
     # ------------------------------------------------------------ knowledge
     async def list_nodes(
@@ -1326,6 +1353,7 @@ class SqlKnowledgeStore:
         async with self._db.session() as session:
             duplicate = await session.scalar(
                 select(KnowledgeNode.id).where(
+                    KnowledgeNode.scope == "public",
                     KnowledgeNode.stage_tag == stage_tag,
                     KnowledgeNode.code == code,
                 )
@@ -1378,6 +1406,7 @@ class SqlKnowledgeStore:
             if (next_stage, next_code) != (row.stage_tag, row.code):
                 duplicate = await session.scalar(
                     select(KnowledgeNode.id).where(
+                        KnowledgeNode.scope == "public",
                         KnowledgeNode.stage_tag == next_stage,
                         KnowledgeNode.code == next_code,
                         KnowledgeNode.id != node_id,
@@ -1437,6 +1466,11 @@ class SqlKnowledgeStore:
             await session.execute(
                 delete(SpaceGraphOverride).where(
                     SpaceGraphOverride.node_id == node_id
+                )
+            )
+            await session.execute(
+                delete(KnowledgeNodeQuestion).where(
+                    KnowledgeNodeQuestion.node_id == node_id
                 )
             )
             await session.execute(

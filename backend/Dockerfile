@@ -50,6 +50,11 @@ COPY --from=builder --chown=app:app /app /app
 # 这样快照不在容器生命周期里。目录预先建好并归 app 用户，省掉首次运行的权限坑。
 RUN mkdir -p /app/backups && chown app:app /app/backups
 
+# 解析对象存储：parse_storage.local_root 默认 ./data/objects（WORKDIR=/app）。
+# backend 与 worker 通过命名卷共享这一目录；首次创建卷会继承镜像里的属主，
+# 所以必须在 USER app 之前建好并 chown，否则新卷会以 root 拥有导致写入失败。
+RUN mkdir -p /app/data/objects && chown app:app /app/data/objects
+
 # 运行期不写源码目录（__pycache__/临时文件），只允许写 /tmp。
 ENV PYTHONPYCACHEPREFIX=/tmp/pycache
 

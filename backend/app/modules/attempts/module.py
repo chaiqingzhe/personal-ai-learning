@@ -28,6 +28,7 @@ from app.kernel.contracts.evidence import EvidenceEventStore
 from app.kernel.events import EventBus
 from app.modules.attempts import events as attempt_events
 from app.modules.attempts import models as _models  # noqa: F401 - 注册三张表
+from app.modules.attempts import shadow_models as _shadow_models  # noqa: F401 - 注册影子预测表
 from app.modules.attempts.api import router as api_router
 from app.modules.attempts.contracts import KnowledgeStateService
 from app.modules.attempts.estimator import BetaCognitiveStateEstimator

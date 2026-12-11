@@ -1,0 +1,1 @@
+"""Scaffold package. Directories starting with ``_`` are not auto-discovered."""

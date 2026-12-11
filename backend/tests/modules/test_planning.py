@@ -948,18 +948,21 @@ def test_planning_implements_every_kernel_contract(db: Any, config: ConfigRegist
 # ------------------------------------------------------------- 6. AQSE select
 def make_question(
     *,
+    question_id: UUID | None = None,
     difficulty: float = 0.5,
     quality_grade: str = "A",
     stage_tag: str | None = None,
     point_ids: tuple[UUID, ...] = (),
     seen: int = 0,
+    statistical_difficulty: float | None = None,
 ) -> QuestionCandidate:
     return QuestionCandidate(
-        question_id=uuid4(),
+        question_id=question_id or uuid4(),
         difficulty=difficulty,
         knowledge_point_ids=point_ids,
         stage_tag=stage_tag or "middle",
         quality_grade=quality_grade,
+        statistical_difficulty=statistical_difficulty,
         metadata={"seen_count": seen},
     )
 
@@ -1019,6 +1022,109 @@ async def test_aqse_difficulty_range_comes_from_config(
         limits=SelectionLimits(count=10, difficulty_range=(0.3, 0.7)),
     )
     assert [item.question_id for item in selected_narrow] == [inside.question_id]
+
+
+@pytest.mark.asyncio
+async def test_aqse_calibration_off_ignores_statistical_difficulty(
+    config: ConfigRegistry, ctx: RequestContext
+) -> None:
+    point = uuid4()
+    plain = [
+        make_question(question_id=UUID(int=1), difficulty=0.5, point_ids=(point,)),
+        make_question(question_id=UUID(int=2), difficulty=0.6, point_ids=(point,)),
+    ]
+    calibrated = [
+        make_question(
+            question_id=UUID(int=1),
+            difficulty=0.5,
+            point_ids=(point,),
+            statistical_difficulty=2.0,
+        ),
+        make_question(
+            question_id=UUID(int=2),
+            difficulty=0.6,
+            point_ids=(point,),
+            statistical_difficulty=-2.0,
+        ),
+    ]
+    selector = AqseQuestionSelector(config=config)
+    before = await selector.select(
+        ctx, plain, limits=SelectionLimits(count=2, max_per_knowledge_point=2)
+    )
+    after = await selector.select(
+        ctx, calibrated, limits=SelectionLimits(count=2, max_per_knowledge_point=2)
+    )
+    assert [item.question_id for item in after] == [
+        item.question_id for item in before
+    ]
+    assert [item.metadata["difficulty"] for item in after] == [
+        item.metadata["difficulty"] for item in before
+    ]
+
+
+@pytest.mark.asyncio
+async def test_aqse_calibration_on_maps_logit_to_difficulty(
+    config: ConfigRegistry, ctx: RequestContext
+) -> None:
+    config.set_override(ctx.space_id, "aqse", {"difficulty_range": [0.8, 0.95]})
+    selector = AqseQuestionSelector(config=config, calibration_enabled=True)
+    candidate = make_question(
+        question_id=UUID(int=1),
+        difficulty=0.3,
+        statistical_difficulty=2.0,
+    )
+    selected = await selector.select(
+        ctx, [candidate], limits=SelectionLimits(count=1)
+    )
+    assert [item.question_id for item in selected] == [candidate.question_id]
+    assert selected[0].metadata["difficulty"] == pytest.approx(
+        0.880797, abs=1e-5
+    )
+
+
+@pytest.mark.asyncio
+async def test_aqse_calibration_falls_back_to_manual_difficulty(
+    config: ConfigRegistry, ctx: RequestContext
+) -> None:
+    selector = AqseQuestionSelector(config=config, calibration_enabled=True)
+    missing = make_question(
+        question_id=UUID(int=1), difficulty=0.5, statistical_difficulty=None
+    )
+    outlier = make_question(
+        question_id=UUID(int=2), difficulty=0.5, statistical_difficulty=7.0
+    )
+    selected = await selector.select(
+        ctx,
+        [missing, outlier],
+        limits=SelectionLimits(count=2, max_per_knowledge_point=2),
+    )
+    assert len(selected) == 2
+    assert [item.metadata["difficulty"] for item in selected] == [0.5, 0.5]
+
+
+@pytest.mark.asyncio
+async def test_aqse_calibration_selection_is_deterministic(
+    config: ConfigRegistry, ctx: RequestContext
+) -> None:
+    config.set_override(ctx.space_id, "aqse", {"difficulty_range": [0.0, 1.0]})
+    selector = AqseQuestionSelector(config=config, calibration_enabled=True)
+    point = uuid4()
+    candidates = [
+        make_question(
+            question_id=UUID(int=index + 1),
+            difficulty=0.5,
+            point_ids=(point,),
+            statistical_difficulty=2.0 if index % 2 == 0 else 0.0,
+        )
+        for index in range(4)
+    ]
+    limits = SelectionLimits(count=4, max_per_knowledge_point=4)
+    first = await selector.select(ctx, list(candidates), limits=limits)
+    second = await selector.select(ctx, list(candidates), limits=limits)
+    assert [item.question_id for item in first] == [
+        item.question_id for item in second
+    ]
+    assert [item.score for item in first] == [item.score for item in second]
 
 
 @pytest.mark.asyncio

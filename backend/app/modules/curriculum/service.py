@@ -13,12 +13,29 @@ from datetime import datetime, timezone
 from typing import Sequence
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import (
+    Integer,
+    String,
+    Uuid,
+    column,
+    delete,
+    func,
+    or_,
+    select,
+    table,
+)
 
 from app.kernel.contracts.context import RequestContext
 from app.kernel.contracts.llm import LLMClient, Message, TaskType
+from app.kernel.contracts.selector import (
+    QuestionCandidate,
+    QuestionSelector,
+    SelectionLimits,
+)
 from app.kernel.db.database import Database
+from app.kernel.db.types import JSONB
 from app.kernel.errors import Conflict, NotFound, ServiceNotFound, ValidationFailed
+from app.modules.attempts.contracts import KnowledgeStateService
 from app.modules.curriculum.models import (
     CurriculumJob,
     CurriculumOutline,
@@ -26,6 +43,11 @@ from app.modules.curriculum.models import (
 )
 from app.modules.curriculum.prompts import PROMPT_VERSION, build_outline_messages
 from app.modules.curriculum.schemas import (
+    CourseNextNode,
+    CourseNextProgress,
+    CourseNextQuestion,
+    CourseNextResponse,
+    CourseNextSource,
     MaterializeResponse,
     Outline,
     OutlineResponse,
@@ -35,6 +57,7 @@ from app.modules.curriculum.schemas import (
     TopicListResponse,
     TopicResponse,
 )
+from app.modules.questions.contracts import QuestionBankService
 from app.modules.curriculum.validation import OutlineInvalid, validate_outline
 from app.modules.knowledge.contracts import (
     KnowledgeGraphWriter,
@@ -47,6 +70,68 @@ logger = logging.getLogger(__name__)
 
 MAX_GENERATE_ATTEMPTS = 2
 RAW_EXCERPT = 400
+
+#: A node counts as "already mastered" only with at least two independent
+#: evidence samples (the estimator's provisional threshold) and a posterior at
+#: or above this probability. One lucky answer must not skip a prerequisite.
+COURSE_MASTERY_MIN_SAMPLES = 2
+COURSE_MASTERY_THRESHOLD = 0.60
+DEFAULT_NEXT_QUESTION_LIMIT = 3
+
+#: Read-only Core mirrors (same pattern as planning's ``ATTEMPT_EVENTS_READ``):
+#: curriculum resolves a course node, its textbook chunks and its approved
+#: question mapping, but never imports ``knowledge``/``ingestion`` internals or
+#: queries the ``questions`` table. Question visibility stays in the
+#: ``QuestionBankService`` contract.
+_COURSE_NODE_READ = table(
+    "knowledge_nodes",
+    column("id", Uuid(as_uuid=True)),
+    column("space_id", Uuid(as_uuid=True)),
+    column("topic_id", Uuid(as_uuid=True)),
+    column("code", String(160)),
+)
+_CHUNK_LINK_READ = table(
+    "knowledge_chunk_links",
+    column("id", Uuid(as_uuid=True)),
+    column("space_id", Uuid(as_uuid=True)),
+    column("chunk_id", Uuid(as_uuid=True)),
+    column("node_id", Uuid(as_uuid=True)),
+)
+_CHUNK_READ = table(
+    "knowledge_chunks",
+    column("id", Uuid(as_uuid=True)),
+    column("space_id", Uuid(as_uuid=True)),
+    column("title", String(512)),
+    column("source_version", String(64)),
+    column("source_page", Integer),
+    column("source_bbox", JSONB),
+    column("locator_precision", String(16)),
+)
+_NODE_QUESTION_READ = table(
+    "knowledge_node_questions",
+    column("node_id", Uuid(as_uuid=True)),
+    column("question_id", Uuid(as_uuid=True)),
+    column("space_id", Uuid(as_uuid=True)),
+    column("review_status", String(16)),
+    column("locator", String(512)),
+)
+
+#: Presentation preferences. These only change ``reason`` wording; node choice
+#: and question selection never read them.
+STYLE_HINTS: dict[str, str] = {
+    "concise": "讲解从简，先给结论再给要点。",
+    "detailed": "按概念、示例、易错点展开讲解。",
+    "socratic": "用提问引导，先让学生说出自己的思路。",
+    "exam": "围绕考点与常见题型组织讲解。",
+}
+
+
+def _chunk_locator(page: int | None, precision: str, title: str | None) -> str | None:
+    """Human-readable locator; never upgrades a page locator to a fake bbox."""
+
+    if page is not None:
+        return f"p.{page}" + (" (bbox)" if precision == "bbox" else "")
+    return title or None
 
 
 def _strip_fences(text: str) -> str:
@@ -199,6 +284,12 @@ class CurriculumService:
                 summary=node.summary or None,
                 difficulty=node.difficulty,
                 source_ref=f"curriculum:{topic.id}",
+                # Course nodes are isolated per (space, topic): regenerating or
+                # deleting this topic can never touch another course that
+                # happens to use the same code.
+                scope="course",
+                space_id=topic.space_id,
+                topic_id=topic.id,
             )
             for node in parsed.nodes
         ]
@@ -265,6 +356,383 @@ class CurriculumService:
             nodes=nodes,
             total=len(nodes),
         )
+
+    # ----------------------------------------------------- course next step
+    async def course_next(
+        self,
+        ctx: RequestContext,
+        topic_id: UUID,
+        *,
+        style: str | None = None,
+        question_limit: int = DEFAULT_NEXT_QUESTION_LIMIT,
+    ) -> CourseNextResponse:
+        """Read-only "what to learn next" card for the course page.
+
+        Everything is derived from rows already in the database:
+
+        * the ordered path comes from the stored outline (same helper as
+          :meth:`learning_path`);
+        * ``completed``/start node come from persisted independent evidence
+          (``KnowledgeStateService``), never from process memory, so a refresh
+          or a reload yields the same answer;
+        * textbook provenance comes from ``knowledge_chunk_links`` /
+          ``knowledge_chunks``;
+        * questions come from the approved node mapping and are filtered by the
+          shared AQSE selector (``QuestionSelector``).
+
+        ``style`` only rewrites ``reason``; it cannot move the node or change
+        the question set.
+        """
+
+        topic = await self._load_topic(ctx, topic_id)
+        outline = await self._latest_outline(topic_id)
+        if outline is None:
+            raise Conflict("outline_missing", "请先生成大纲")
+        parsed = Outline.model_validate(outline.payload)
+        codes = [node.code for node in parsed.nodes]
+        code_set = set(codes)
+        edges = [(prereq, node.code) for node in parsed.nodes for prereq in node.prereqs]
+        ordered = [code for code in learning_path(codes, codes, edges) if code in code_set]
+        lookup = {node.code: node for node in parsed.nodes}
+
+        node_ids = await self._course_node_ids(ctx, topic.id)
+        states = await self._course_states(ctx, node_ids)
+        mastered = {
+            code
+            for code, node_id in node_ids.items()
+            if self._is_mastered(states.get(node_id))
+        }
+        total = len(ordered)
+        completed = sum(1 for code in ordered if code in mastered)
+
+        next_code = next((code for code in ordered if code not in mastered), None)
+        next_node: CourseNextNode | None = None
+        sources: list[CourseNextSource] = []
+        questions: list[CourseNextQuestion] = []
+        gap_reason: str | None = None
+
+        if next_code is not None:
+            node = lookup[next_code]
+            position = ordered.index(next_code) + 1
+            node_id = node_ids.get(next_code)
+            next_node = CourseNextNode(
+                node_id=node_id,
+                code=node.code,
+                name=node.name,
+                summary=node.summary or None,
+                difficulty=node.difficulty,
+                position=position,
+            )
+            if node_id is not None:
+                sources = await self._node_sources(ctx, node_id)
+            questions, gap_reason = await self._node_questions(
+                ctx, topic, next_code, node_id, question_limit
+            )
+
+        reason = self._next_reason(
+            next_node,
+            skipped=(next_node.position - 1) if next_node is not None else completed,
+            total=total,
+            style=style,
+            gap_reason=gap_reason,
+        )
+        normalized_style = self._normalize_style(style)
+        progress = CourseNextProgress(
+            completed=completed,
+            total=total,
+            current=next_code,
+            percent=int(round(completed * 100 / total)) if total else 0,
+            resumed=completed > 0,
+        )
+        return CourseNextResponse(
+            topic_id=topic.id,
+            graph_version=topic.graph_version,
+            next_node=next_node,
+            reason=reason,
+            sources=sources,
+            questions=questions,
+            content_gap=gap_reason is not None,
+            content_gap_reason=gap_reason,
+            progress=progress,
+            style=normalized_style,
+        )
+
+    # ----------------------------------------------------- course-next helpers
+    async def _course_node_ids(
+        self, ctx: RequestContext, topic_id: UUID
+    ) -> dict[str, UUID]:
+        """Map outline code → materialised course node id for this topic."""
+
+        space_id = self._require_space(ctx)
+        async with self._db.session() as session:
+            rows = (
+                await session.execute(
+                    select(_COURSE_NODE_READ.c.code, _COURSE_NODE_READ.c.id)
+                    .where(
+                        _COURSE_NODE_READ.c.space_id == space_id,
+                        _COURSE_NODE_READ.c.topic_id == topic_id,
+                    )
+                    .order_by(_COURSE_NODE_READ.c.code)
+                )
+            ).all()
+        return {code: node_id for code, node_id in rows}
+
+    async def _course_states(
+        self, ctx: RequestContext, node_ids: dict[str, UUID]
+    ) -> dict[UUID, object]:
+        if not node_ids or ctx.user_id is None:
+            return {}
+        service = self._optional_service(KnowledgeStateService)
+        if service is None:
+            return {}
+        try:
+            views = await service.list_states(
+                ctx,
+                ctx.user_id,
+                knowledge_point_ids=tuple(dict.fromkeys(node_ids.values())),
+            )
+        except Exception:  # noqa: BLE001 - a read miss degrades to "no evidence"
+            logger.warning("读取学习状态失败，按无证据处理", exc_info=True)
+            return {}
+        result: dict[UUID, object] = {}
+        for view in views:
+            point_id = getattr(view, "knowledge_point_id", None)
+            if point_id is not None:
+                result[point_id] = view
+        return result
+
+    @staticmethod
+    def _is_mastered(state: object | None) -> bool:
+        if state is None:
+            return False
+        samples = int(getattr(state, "independent_sample_count", 0) or 0)
+        mastery = float(getattr(state, "mastery_prob", 0.0) or 0.0)
+        return samples >= COURSE_MASTERY_MIN_SAMPLES and mastery >= COURSE_MASTERY_THRESHOLD
+
+    async def _node_sources(
+        self, ctx: RequestContext, node_id: UUID
+    ) -> list[CourseNextSource]:
+        space_id = self._require_space(ctx)
+        async with self._db.session() as session:
+            chunk_ids = (
+                await session.scalars(
+                    select(_CHUNK_LINK_READ.c.chunk_id)
+                    .where(
+                        _CHUNK_LINK_READ.c.space_id == space_id,
+                        _CHUNK_LINK_READ.c.node_id == node_id,
+                    )
+                    .order_by(_CHUNK_LINK_READ.c.id)
+                )
+            ).all()
+            if not chunk_ids:
+                return []
+            rows = (
+                await session.execute(
+                    select(
+                        _CHUNK_READ.c.id,
+                        _CHUNK_READ.c.title,
+                        _CHUNK_READ.c.source_version,
+                        _CHUNK_READ.c.source_page,
+                        _CHUNK_READ.c.source_bbox,
+                        _CHUNK_READ.c.locator_precision,
+                    )
+                    .where(
+                        _CHUNK_READ.c.space_id == space_id,
+                        _CHUNK_READ.c.id.in_(chunk_ids),
+                    )
+                    .order_by(_CHUNK_READ.c.id)
+                )
+            ).all()
+        sources: list[CourseNextSource] = []
+        for chunk_id, title, version, page, bbox, precision in rows:
+            page_value = int(page) if page is not None else None
+            sources.append(
+                CourseNextSource(
+                    chunk_id=chunk_id,
+                    locator=_chunk_locator(page_value, precision or "", title),
+                    page=page_value,
+                    bbox=list(bbox) if bbox else None,
+                    precision=precision or "page",
+                    source_version=version,
+                    title=title,
+                )
+            )
+        return sources
+
+    async def _node_questions(
+        self,
+        ctx: RequestContext,
+        topic: CurriculumTopic,
+        code: str,
+        node_id: UUID | None,
+        limit: int,
+    ) -> tuple[list[CourseNextQuestion], str | None]:
+        """Return (student-safe questions, content-gap reason) for one node."""
+
+        if node_id is None:
+            return [], "课程节点尚未物化，无法定位题目"
+        bank = self._optional_service(QuestionBankService)
+        if bank is None:
+            return [], "题库服务未注册，暂时无法取题"
+        space_id = self._require_space(ctx)
+        async with self._db.session() as session:
+            mapped = (
+                await session.scalars(
+                    select(_NODE_QUESTION_READ.c.question_id)
+                    .where(
+                        _NODE_QUESTION_READ.c.node_id == node_id,
+                        _NODE_QUESTION_READ.c.review_status == "approved",
+                        or_(
+                            _NODE_QUESTION_READ.c.space_id.is_(None),
+                            _NODE_QUESTION_READ.c.space_id == space_id,
+                        ),
+                    )
+                    .order_by(_NODE_QUESTION_READ.c.question_id)
+                )
+            ).all()
+        infos: dict[UUID, object] = {}
+        if mapped:
+            for question_id in mapped:
+                try:
+                    infos[question_id] = await bank.get_question(ctx, question_id)
+                except Exception:  # noqa: BLE001 - invisible/removed questions are skipped
+                    continue
+        else:
+            # A2 的 knowledge_node_questions 映射为空时，回退到题目自身的
+            # knowledge_point_ids（Wave 2-E 批量映射的产物），否则导入题只能
+            # 靠人工二次建映射才能进入课程 next。
+            try:
+                fallback = await bank.list_candidates(
+                    ctx,
+                    stage_tag=topic.stage_tag,
+                    knowledge_point_ids=(node_id,),
+                    limit=max(1, min(limit * 10, 50)),
+                )
+            except Exception:  # noqa: BLE001 - a read miss degrades to "no content"
+                fallback = []
+            # 回退路径必须与 A2 审核语义对齐：只展示公共/本空间且已发布的题，
+            # 空间草稿、个人题、未发布公共题不得进入课程 next。
+            infos = {
+                info.question_id: info
+                for info in fallback
+                if getattr(info, "scope", None) in {"public", "space"}
+                and getattr(info, "status", None) == "published"
+            }
+        if not infos:
+            return [], "映射的题目不存在或当前账号不可见"
+
+        candidates = [
+            QuestionCandidate(
+                question_id=question_id,
+                difficulty=(
+                    float(info.difficulty)
+                    if getattr(info, "difficulty", None) is not None
+                    else 0.5
+                ),
+                knowledge_point_ids=(node_id,),
+                stage_tag=getattr(info, "stage_tag", None),
+                quality_grade=getattr(info, "quality_grade", None),
+                statistical_difficulty=getattr(
+                    info, "statistical_difficulty", None
+                ),
+            )
+            for question_id, info in infos.items()
+        ]
+        selected_ids = await self._select_questions(ctx, candidates, limit)
+        if not selected_ids:
+            return [], "题目未通过质量、难度或先修筛选"
+        return [
+            CourseNextQuestion(
+                question_id=question_id,
+                version=int(infos[question_id].version),
+                stem=infos[question_id].stem,
+                question_type=infos[question_id].question_type,
+                difficulty=infos[question_id].difficulty,
+                quality_grade=infos[question_id].quality_grade,
+            )
+            for question_id in selected_ids
+            if question_id in infos
+        ], None
+
+    async def _select_questions(
+        self,
+        ctx: RequestContext,
+        candidates: list[QuestionCandidate],
+        limit: int,
+    ) -> list[UUID]:
+        """AQSE selection when wired; deterministic fallback otherwise."""
+
+        limit = max(1, int(limit))
+        selector = self._optional_service(QuestionSelector)
+        if selector is not None:
+            selected = await selector.select(
+                ctx,
+                candidates,
+                limits=SelectionLimits(
+                    count=limit,
+                    require_stage_match=True,
+                    extra={"task_type": "new"},
+                ),
+            )
+            return [item.question_id for item in selected[:limit]]
+        # No selector registered (minimal embedded app): keep the same
+        # deterministic order for repeated calls.
+        rank = {"A": 0, "B": 1, "C": 2}
+        ordered = sorted(
+            candidates,
+            key=lambda item: (
+                rank.get((item.quality_grade or "").upper(), 3),
+                item.difficulty,
+                str(item.question_id),
+            ),
+        )
+        return [item.question_id for item in ordered[:limit]]
+
+    @staticmethod
+    def _normalize_style(style: str | None) -> str | None:
+        if not isinstance(style, str):
+            return None
+        candidate = style.strip().lower()
+        return candidate if candidate in STYLE_HINTS else None
+
+    def _next_reason(
+        self,
+        next_node: CourseNextNode | None,
+        *,
+        skipped: int,
+        total: int,
+        style: str | None,
+        gap_reason: str | None,
+    ) -> str:
+        if next_node is None:
+            reason = "全部节点已有独立掌握证据，可直接进入复习或综合练习。"
+        else:
+            parts = [f"下一步学习「{next_node.name}」（{next_node.position}/{total}）。"]
+            if skipped > 0:
+                parts.append(f"先修的 {skipped} 个节点已掌握，已跳过。")
+            else:
+                parts.append("当前没有先修的独立掌握证据，从第一节点开始。")
+            normalized = self._normalize_style(style)
+            if normalized in ("detailed", "socratic") and next_node.summary:
+                parts.append(f"本节要点：{next_node.summary}")
+            if normalized is not None:
+                parts.append(STYLE_HINTS[normalized])
+            reason = " ".join(parts)
+        if gap_reason is not None:
+            reason = f"{reason} 暂无可用题目：{gap_reason}。"
+        return reason
+
+    def _optional_service(self, contract: type) -> object | None:
+        """Resolve an optional cross-module contract; absence degrades safely."""
+
+        services = self._services
+        if services is None:
+            return None
+        try:
+            impl = services.get(contract, requester="curriculum")
+        except Exception:  # noqa: BLE001 - optional collaborator
+            return None
+        return impl if isinstance(impl, contract) else None
 
     # --------------------------------------------------------------- internals
     def _require_space(self, ctx: RequestContext) -> UUID:

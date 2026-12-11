@@ -9,6 +9,11 @@ V1 只预留**只读**能力：V2 的导师/规划在生成解释与计划时，
 * 记忆是账号级资源，``RequestContext.user_id`` 是唯一过滤键；``space_id``
   只作来源记录，不参与权限判断；
 * 只返回 ``status="active"`` 的事实（归档断言不再参与推理）。
+
+``list_facts`` 是**唯一**的读取实现：签名与返回类型
+（``tuple[list[MemoryFactView], int]``）在抽象契约与 SQL 实现之间逐字一致。
+本文件只 import kernel 与标准库，不引用任何数据层实现（含 ``TYPE_CHECKING``
+分支），以保证其他模块 import 本文件时不会触达 ORM。
 """
 
 from __future__ import annotations
@@ -23,7 +28,11 @@ from app.kernel.contracts.context import RequestContext
 
 @dataclass(frozen=True, slots=True)
 class MemoryFactView:
-    """一条被证据支撑的记忆断言（只读投影）。"""
+    """一条被证据支撑的记忆断言（只读投影）。
+
+    相对 V1 只新增 ``status`` / ``updated_at`` 两个字段（纯加字段，旧字段语义
+    不变）；``status`` 用规范名 ``active`` / ``archived``。
+    """
 
     fact_id: UUID
     user_id: UUID
@@ -32,7 +41,9 @@ class MemoryFactView:
     content: str
     confidence: float
     source_event_ids: tuple[UUID, ...]
+    status: str
     created_at: datetime
+    updated_at: datetime
 
 
 class MemoryService(ABC):
@@ -45,8 +56,14 @@ class MemoryService(ABC):
         *,
         fact_type: str | None = None,
         status: str = "active",
-    ) -> list[MemoryFactView]:
-        """返回该账号的记忆断言（默认只看 active，按创建时间倒序）。"""
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[MemoryFactView], int]:
+        """返回该账号的记忆断言投影与总数（按创建时间倒序）。
+
+        ``total`` 是**过滤后**的总行数，与 ``limit`` / ``offset`` 无关；
+        ``limit`` 由实现收敛到 ``[1, 200]``。
+        """
 
 
 __all__ = ["MemoryFactView", "MemoryService"]

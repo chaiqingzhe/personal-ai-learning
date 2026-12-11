@@ -72,9 +72,10 @@ def create_app(
     application = FastAPI(
         title=settings.app_name,
         version=__version__,
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url="/openapi.json",
+        # prod 关闭交互式文档，避免 API 结构对公网暴露（S5）。
+        docs_url=None if settings.is_prod else "/docs",
+        redoc_url=None if settings.is_prod else "/redoc",
+        openapi_url=None if settings.is_prod else "/openapi.json",
         lifespan=lifespan,
     )
 

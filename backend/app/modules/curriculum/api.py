@@ -14,6 +14,7 @@ from app.kernel.contracts.context import RequestContext
 from app.kernel.errors import ServiceNotFound
 from app.kernel.http.security import space_guard
 from app.modules.curriculum.schemas import (
+    CourseNextResponse,
     MaterializeResponse,
     OutlineResponse,
     PathResponse,
@@ -110,3 +111,19 @@ async def learning_path(
 
     targets = [item.strip() for item in target.split(",") if item.strip()] if target else None
     return await service.learning_path(ctx, topic_id, targets)
+
+
+@router.get("/topics/{topic_id}/next", response_model=CourseNextResponse)
+async def course_next(
+    topic_id: UUID,
+    style: str | None = Query(
+        default=None,
+        description="讲解偏好（concise/detailed/socratic/exam）；只影响 reason 文案",
+    ),
+    limit: int = Query(default=3, ge=1, le=10, description="返回题目数上限"),
+    ctx: RequestContext = Depends(space_guard),
+    service: CurriculumService = Depends(get_curriculum_service),
+) -> CourseNextResponse:
+    """Read-only next-node card: node, reason, sources, questions, progress."""
+
+    return await service.course_next(ctx, topic_id, style=style, question_limit=limit)

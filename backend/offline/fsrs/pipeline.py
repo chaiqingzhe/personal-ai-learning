@@ -210,6 +210,7 @@ def run_poc(
     min_events: int = MIN_EVENTS_FOR_PERSONAL_FIT,
     build_stats: dict[str, int] | None = None,
     write_outputs: bool = True,
+    cross_check_upstream: bool = False,
     generated_at: datetime | None = None,
 ) -> PocResult:
     """跑一遍完整 PoC，返回结构化结果（以及可选的落盘路径）。"""
@@ -362,6 +363,14 @@ def run_poc(
         generated_at=generated_at,
     )
 
+    if cross_check_upstream:
+        # 懒 import：只有显式开启对拍时才加载 upstream 模块（其内部再懒加载 fsrs）。
+        from .upstream import cross_check as _cross_check
+
+        payload["upstream_cross_check"] = _cross_check(
+            sequences, params, desired_retention=desired_retention
+        )
+
     params_path: Path | None = None
     calibration_path: Path | None = None
     if write_outputs:
@@ -373,6 +382,10 @@ def run_poc(
         )
 
     summary = _render_summary(payload, fit_result)
+    if cross_check_upstream:
+        summary = summary + "\n" + _render_upstream_summary(
+            payload.get("upstream_cross_check", {})
+        )
     return PocResult(
         payload=payload,
         evaluation=evaluation,
@@ -427,3 +440,30 @@ def _render_summary(payload: dict[str, Any], fit_result: FitResult) -> str:
 
 def _pct(value: float | None) -> str:
     return "n/a" if value is None else f"{value * 100:+.1f}%"
+
+
+def _metric(value: Any) -> str:
+    if value is None:
+        return "n/a"
+    return f"{float(value):.3e}"
+
+
+def _render_upstream_summary(block: dict[str, Any]) -> str:
+    """对拍摘要的一行（与 ``_render_summary`` 的列宽风格保持一致）。"""
+
+    status = str(block.get("status", "unavailable"))
+    if status == "ok":
+        first = block.get("first_step") or {}
+        multi = block.get("multi_step") or {}
+        return (
+            f"上游对拍        : ok（fsrs {block.get('upstream_version')}，"
+            f"{block.get('samples')} 步）首步 S rel={_metric(first.get('stability_max_rel_diff'))}"
+            f" / R abs={_metric(first.get('retrievability_max_abs_diff'))}"
+            f"；多步 S rel={_metric(multi.get('stability_max_rel_diff'))}"
+            "（D 更新族差异，见报告 notes）"
+        )
+    if status == "insufficient_data":
+        return "上游对拍        : insufficient_data（没有 ≥2 条记录的序列，未产生对拍步）"
+    notes = block.get("notes") or []
+    reason = str(notes[0]).splitlines()[0] if notes else "-"
+    return f"上游对拍        : unavailable（{reason}）"

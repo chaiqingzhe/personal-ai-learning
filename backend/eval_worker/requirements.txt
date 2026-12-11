@@ -1,0 +1,43 @@
+# =============================================================================
+# eval_worker 独立依赖清单 —— 只用于独立标定镜像 / 独立 venv
+# =============================================================================
+#
+# **不要**把这些包加进 backend/pyproject.toml 或 backend/uv.lock：
+# 主 API 镜像禁止 torch（项目书 1.2 / 7.6）。构建独立镜像时先装 CPU 版
+# torch，再装本文件：
+#
+#   python -m venv .venv-eval
+#   .venv-eval\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   .venv-eval\Scripts\python -m pip install -r eval_worker\requirements.txt
+#
+# 已验证版本（2026-12-08，Python 3.12 / Windows）：
+#   py-irt 0.8.3（MIT）、edmine 1.0.0（MIT）、
+#   FSRS-Optimizer 6.4.0（BSD-3-Clause）、fsrs 6.3.4（MIT）、
+#   torch 2.x（BSD-3-Clause）。
+# -----------------------------------------------------------------------------
+
+# 数据库访问（与主应用同驱动，但独立安装，不依赖主 venv）
+sqlalchemy[asyncio]>=2.0.30,<2.1
+asyncpg>=0.29,<1.0
+aiosqlite>=0.20,<1.0
+
+# app.kernel.__init__ 会 import kernel 上下文（Settings / ModuleSpec），因此
+# worker 必须有 pydantic 栈与 fastapi（APIRouter 在 module.py 顶层导入）。
+# 三者都是纯 Python、轻量，不违反 torch 隔离；没有 uvicorn，不常驻端口。
+pydantic>=2.7,<3.0
+pydantic-settings>=2.3,<3.0
+fastapi>=0.115,<1.0
+
+# 1PL/2PL 贝叶斯 IRT（torch + pyro）。PyPI 包名 py-irt，import 名 py_irt。
+py-irt>=0.8,<0.9
+
+# PyEdmine：PyPI 包名 edmine，import 名 edmine（不是 pyedmine）。
+# 旧清单里的 bigdata-ustc/EduKTM@v1.0.0 是死链；1.0.0 已发布到 PyPI。
+edmine==1.0.0
+
+# FSRS 参数拟合器（torch/pandas）与调度库。
+fsrs-optimizer>=6.4,<6.5
+fsrs>=6.3,<7
+
+# torch 由 Dockerfile / 安装命令单独安装（CPU wheel）；这里刻意不写死版本，
+# 避免与 py-irt / edmine / fsrs-optimizer 的传递依赖冲突。

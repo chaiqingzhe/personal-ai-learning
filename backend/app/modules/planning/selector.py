@@ -29,6 +29,7 @@ Task profiles (``aqse.task_profiles``) parameterise the *same* hard filter for
 
 from __future__ import annotations
 
+import math
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -230,6 +231,7 @@ class AqseQuestionSelector(QuestionSelector):
         cooldown_lookup: CooldownLookupFn | None = None,
         exam_days_lookup: ExamDaysLookupFn | None = None,
         clock: Callable[[], datetime] | None = None,
+        calibration_enabled: bool = False,
     ) -> None:
         self._config = config
         self._prereq_gap = prereq_gap
@@ -237,6 +239,7 @@ class AqseQuestionSelector(QuestionSelector):
         self._cooldown_lookup = cooldown_lookup
         self._exam_days_lookup = exam_days_lookup
         self._clock = clock
+        self._calibration_enabled = bool(calibration_enabled)
 
     # ------------------------------------------------------------------ config
     def aqse_config(self, ctx: RequestContext) -> dict[str, Any]:
@@ -262,6 +265,33 @@ class AqseQuestionSelector(QuestionSelector):
 
     def now(self) -> datetime:
         return as_utc(self._clock()) if self._clock is not None else datetime.now(UTC)
+
+    def _effective_difficulty(self, candidate: QuestionCandidate) -> float:
+        """Return the difficulty used by the existing bounds and ranking.
+
+        Wave 2-E mapping assumption: ``statistical_difficulty`` stores the IRT
+        logit ``b`` and is monotonic in difficulty (larger = harder). The agreed
+        proxy is ``p = 1 / (1 + exp(-b))``; it is **not** interpreted as a
+        correct-rate probability here, only as a 0..1 value so the existing
+        ``difficulty_range`` / ``difficulty_fit`` code can be reused unchanged.
+        ``|b| > 6`` or a non-finite value is treated as a bad calibration and
+        falls back to the manual ``difficulty``. When the flag is off this
+        method returns the manual value verbatim (legacy behaviour).
+        """
+
+        manual = float(candidate.difficulty)
+        if not self._calibration_enabled:
+            return manual
+        raw = candidate.statistical_difficulty
+        if raw is None:
+            return manual
+        try:
+            b = float(raw)
+        except (TypeError, ValueError):
+            return manual
+        if not math.isfinite(b) or abs(b) > 6:
+            return manual
+        return max(0.0, min(1.0, 1.0 / (1.0 + math.exp(-b))))
 
     def task_profile(self, cfg: Mapping[str, Any], task_type: str) -> dict[str, Any]:
         """Effective profile for ``task_type`` (built-in defaults ← config)."""
@@ -659,6 +689,10 @@ class AqseQuestionSelector(QuestionSelector):
             else None
         )
         # Stage 1a: every rule except the prerequisite gate (unchanged order).
+        difficulty_by_id = {
+            candidate.question_id: self._effective_difficulty(candidate)
+            for candidate in candidates
+        }
         pre_survivors: list[QuestionCandidate] = []
         for candidate in candidates:
             if candidate.question_id in limits.exclude_question_ids:
@@ -679,7 +713,7 @@ class AqseQuestionSelector(QuestionSelector):
                 # tasks already reject them above.
                 if rank is not None and rank < quality_floor:
                     continue
-            if not (low <= float(candidate.difficulty) <= high):
+            if not (low <= difficulty_by_id[candidate.question_id] <= high):
                 continue
             if self._is_cooling(candidate.metadata or {}, cooldown_rounds):
                 continue
@@ -728,7 +762,7 @@ class AqseQuestionSelector(QuestionSelector):
             result = score_question(
                 question_id=candidate.question_id,
                 mastery_gap=self._candidate_mastery_gap(candidate, gaps),
-                difficulty=float(candidate.difficulty),
+                difficulty=difficulty_by_id[candidate.question_id],
                 low=low,
                 high=high,
                 seen_count=seen,
@@ -775,7 +809,7 @@ class AqseQuestionSelector(QuestionSelector):
                         "components": components,
                         "quality_grade": candidate.quality_grade,
                         "stage_tag": candidate.stage_tag,
-                        "difficulty": float(candidate.difficulty),
+                        "difficulty": difficulty_by_id[candidate.question_id],
                         "task_profile": task_type or None,
                     },
                 )

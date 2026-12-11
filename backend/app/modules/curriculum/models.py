@@ -35,6 +35,9 @@ class CurriculumTopic(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
     error: Mapped[str | None] = mapped_column(Text)
     graph_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: 大纲 code → ``knowledge_nodes.id``，由 materialize 整份覆盖写入。
+    #: 为空 = 这门课还没落图（或落图早于本列），起点按「全部未掌握」处理。
+    node_map: Mapped[dict[str, str] | None] = mapped_column(JSONB)
 
 
 class CurriculumOutline(Base, TimestampMixin):

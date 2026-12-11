@@ -12,6 +12,9 @@
 #   cd backend
 #   uv pip install -r requirements-eval.txt
 #
+# 独立标定服务（Wave 2-D）使用自己的清单：backend/eval_worker/requirements.txt
+# 与 backend/eval_worker/Dockerfile，绝不引用本文件，也绝不进入主 API 镜像。
+#
 # V1 现状：V1 只跑 rule_beta / majority 两个本地基线，**不需要**下面任何
 # 一行。可选后端在 V1 里只做「可用性探测 + attempt_events 数据格式适配」，
 # 训练与推理属于 V2 离线脚本（CONTRACTS §6「V1 不实现训练，只提供接口」）。
@@ -25,21 +28,32 @@
 # 1) pyBKT —— 技能级知识追踪（CAHLR 维护，MIT）
 #    版本必须 >= 1.5：2026-11 的 1.5.0 修了 C++ 拟合不收敛与长序列崩溃，
 #    且 1.4.3 与 1.5 拟合出的参数不一致（项目书 13.1「版本锁死」）。
-pybkt>=1.5,<2
+#    2026-12-08 已在项目 venv 安装并验证 1.5.0；代码侧 pyBKT_PINNED_VERSION
+#    与此处精确版本一一对应，版本不一致会降级为纯公式并告警。
+pybkt==1.5.0
 
 # 2) py-irt —— 1PL / 2PL / 4PL 贝叶斯 IRT，变分推断（MIT）
 #    定位：题目难度等参数的离线标定工具；群体样本不足时不出参数。
-py-irt>=0.4,<1
+#    2026-12-08 已在独立 venv 验证 0.8.3 可真实 fit 1PL；锁定 0.8.x。
+py-irt>=0.8,<0.9
 
 # 3) PyEdmine —— 离线评估统一底座（26 个 KT + 7 个 CDM，内置三档冷启动）
-#    项目书锁定 v1.0.0 LTS，PyPI 不保证有这个版本，因此走 GitHub 固定 tag：
-#       pip install "git+https://github.com/bigdata-ustc/EduKTM.git@v1.0.0"
-#    许可证在项目书里未核实：**先归档 LICENSE，再第一次 import**。
-pyedmine @ git+https://github.com/bigdata-ustc/EduKTM.git@v1.0.0
+#    真实 PyPI 包名是 edmine（import 名也是 edmine），不是 pyedmine；
+#    bigdata-ustc/EduKTM@v1.0.0 不可安装（GitHub tag 已失效），不要再用。
+#    2026-12-08 已核实 edmine==1.0.0 可安装、MIT 许可证。
+#
+#    兼容旧探测：adapters.py（用户未提交改动，不在本波修改范围）仍按
+#    requirement_line("PyEdmine") 取安装提示。下面这行是**永不成立的 marker**，
+#    pip 不会尝试安装这个不存在的包，只用于让旧探测继续拿到可读提示。
+PyEdmine==1.0.0; python_version < "3.0"
+edmine==1.0.0
 
 # -----------------------------------------------------------------------------
 # 明确不装（记在这里防止有人「顺手加一下」）：
-#   torch / tensorflow        —— 生产与离线镜像都不需要；单测必须能在无 torch 环境跑
+#   torch / tensorflow        —— 主 API 与普通离线脚本都不需要；只有
+#                                eval_worker 的独立镜像/独立 venv 需要，
+#                                见 eval_worker/requirements.txt；单测必须
+#                                能在无 torch 的主 venv 里跑
 #   numpy / scipy / sklearn   —— metrics.py 是纯 Python，不依赖它们
 #   pykt / EduCDM             —— V2 评估再引，届时单独开文件
 # -----------------------------------------------------------------------------

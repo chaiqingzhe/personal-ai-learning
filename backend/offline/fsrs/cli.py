@@ -124,6 +124,15 @@ def build_parser() -> argparse.ArgumentParser:
     fitting.add_argument(
         "--passes", type=int, default=2, help="builtin 拟合的坐标下降轮数（默认 2）"
     )
+    fitting.add_argument(
+        "--cross-check-upstream",
+        action="store_true",
+        help=(
+            "与官方 py-fsrs(6.x) 对拍自研核（需在离线 venv 安装 fsrs，"
+            "requirements-offline.txt 已登记）；上游缺失时报告写 unavailable，"
+            "不影响自研主流程"
+        ),
+    )
 
     mapping = parser.add_argument_group("映射与评估")
     mapping.add_argument(
@@ -309,6 +318,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             min_events=args.min_events,
             build_stats=build.stats,
             write_outputs=not args.no_write,
+            cross_check_upstream=args.cross_check_upstream,
         )
     except OptimizerUnavailable as exc:
         print(f"[offline-fsrs] {exc}", file=sys.stderr)

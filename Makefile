@@ -27,7 +27,8 @@ PORT ?= 8000
 FRONTEND_READY := $(shell test -f $(FRONTEND)/package.json && echo 1 || echo 0)
 
 .PHONY: help install install-backend install-frontend test boundaries lint typecheck \
-        migrate migrate-down seed run verify docker-up docker-down docker-logs clean
+        migrate migrate-down seed run verify worker worker-poll \
+        docker-up docker-down docker-logs clean
 
 help: ## 显示所有可用目标
 	@echo "个人 AI 学习与成长系统 — make 目标"
@@ -85,6 +86,12 @@ run: ## 起后端（热重载）：http://127.0.0.1:8000/docs
 
 verify: ## 一条龙验收：pytest + 边界 + 模块加载 + 迁移 + seed
 	cd $(BACKEND) && $(PY) -m scripts.verify
+
+worker: ## 起 ARQ worker（需 APP_ARQ_ENABLED=true 且 Redis 可用）
+	cd $(BACKEND) && $(UV) run arq app.modules.ingestion.arq_worker.WorkerSettings
+
+worker-poll: ## 起 DB 轮询 worker（ARQ 关闭/降级时的默认通道）
+	cd $(BACKEND) && $(PY) -m app.modules.ingestion.worker --with-services --interval 5
 
 docker-up: ## 起 postgres + redis + backend（需要 Docker，本机未实测）
 	docker compose --env-file .env up -d --build

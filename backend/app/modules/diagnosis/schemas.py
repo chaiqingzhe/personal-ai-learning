@@ -26,13 +26,22 @@ class SessionCreateIn(BaseModel):
 
 
 class AnswerIn(BaseModel):
-    """一题作答；证据一律记为 E1 / L0（调用方不得覆盖）。"""
+    """一题作答；可传原始作答由服务端判分，或沿用自报 ``is_correct``。"""
 
     model_config = ConfigDict(extra="forbid")
 
     question_id: UUID
-    is_correct: bool
+    is_correct: bool | None = None
+    submitted_answer: Any | None = Field(
+        default=None, description="学生原始作答；提供时按共享判分契约自动判分"
+    )
     duration_ms: int | None = Field(default=None, ge=0)
+    task_id: UUID | None = Field(
+        default=None, description="关联的 planning 任务（落 step_records/external_task_id）"
+    )
+    tutor_session_id: UUID | None = Field(
+        default=None, description="关联的导师会话（落 step_records）"
+    )
 
 
 class PriorSignalIn(BaseModel):
@@ -89,7 +98,8 @@ class AnswerOut(BaseModel):
     stopped: bool
     stop_reason: str | None = None
     question_id: UUID
-    is_correct: bool
+    is_correct: bool | None
+    grading_source: str = "objective_auto"
 
 
 class VerdictEntryOut(BaseModel):

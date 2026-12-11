@@ -98,3 +98,62 @@ class PathResponse(BaseModel):
     ordered_codes: list[str]
     nodes: list[PathNode]
     total: int
+
+
+class CourseNextNode(BaseModel):
+    """The node a course page should open next."""
+
+    node_id: UUID | None = None
+    code: str
+    name: str
+    summary: str | None = None
+    difficulty: int
+    #: 1-based position inside the ordered study path.
+    position: int
+
+
+class CourseNextSource(BaseModel):
+    """Textbook provenance of the next node (read-only chunk locator)."""
+
+    chunk_id: UUID
+    locator: str | None = None
+    page: int | None = None
+    bbox: list[float] | None = None
+    precision: str
+    source_version: str | None = None
+    title: str | None = None
+
+
+class CourseNextQuestion(BaseModel):
+    """Student-safe question projection: never carries the standard answer."""
+
+    question_id: UUID
+    version: int
+    stem: str
+    question_type: str
+    difficulty: float | None = None
+    quality_grade: str
+
+
+class CourseNextProgress(BaseModel):
+    """Resume state derived from persisted evidence, not process memory."""
+
+    completed: int
+    total: int
+    current: str | None = None
+    percent: int
+    resumed: bool
+
+
+class CourseNextResponse(BaseModel):
+    topic_id: UUID
+    graph_version: int
+    next_node: CourseNextNode | None = None
+    reason: str
+    sources: list[CourseNextSource] = Field(default_factory=list)
+    questions: list[CourseNextQuestion] = Field(default_factory=list)
+    content_gap: bool = False
+    content_gap_reason: str | None = None
+    progress: CourseNextProgress
+    #: Echo of the applied presentation preference (never affects selection).
+    style: str | None = None

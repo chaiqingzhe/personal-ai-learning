@@ -58,7 +58,10 @@ PG_ONLY_INDEX_PREFIXES = ("ix_pg_",)
 #: database but not in ``Base.metadata``, so autogenerate must ignore them
 #: instead of proposing ``drop_column`` on every revision.
 PG_ONLY_COLUMNS: frozenset[tuple[str, str]] = frozenset(
-    {("knowledge_chunks", "embedding_vec")}
+    {
+        ("knowledge_chunks", "embedding_vec"),
+        ("memory_assertion", "embedding_vec"),
+    }
 )
 
 

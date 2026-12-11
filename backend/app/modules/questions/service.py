@@ -19,7 +19,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Sequence
+from typing import Any, Collection, Sequence
 from uuid import UUID, uuid4
 
 from sqlalchemy import String, and_, cast, func, or_, select
@@ -160,6 +160,7 @@ class QuestionRecord:
     error_taxonomy: list[Any]
     knowledge_point_ids: tuple[UUID, ...]
     difficulty: float | None
+    statistical_difficulty: float | None
     quality_grade: str
     status: str
     source: str
@@ -186,6 +187,8 @@ class QuestionRecord:
             stem=self.stem,
             answer=dict(self.answer),
             solution_steps=[dict(step) for step in self.solution_steps],
+            status=self.status,
+            statistical_difficulty=self.statistical_difficulty,
         )
 
 
@@ -625,6 +628,68 @@ class SqlQuestionBankService(QuestionBankService):
             await session.refresh(row)
             return self._record(row)
 
+    async def publish_question(
+        self,
+        ctx: RequestContext,
+        question_id: UUID,
+        *,
+        note: str | None = None,
+    ) -> QuestionRecord:
+        """审核发布：仅平台管理员、仅公共题、仅 pending → published。
+
+        导入的公共题是候选（pending），本方法是唯一的发布入口：version+1
+        并写版本审计（change_note 记录审核备注），审核信息同时写入
+        source_ref（review_status / reviewed_by / reviewed_at / review_note），
+        不新增迁移。已发布的题幂等返回（不再升版本）；rejected / archived 拒绝。
+        """
+
+        if not await self.is_admin(ctx):
+            raise Forbidden(
+                code="admin_required", message="只有平台管理员可以审核发布公共题"
+            )
+        reviewer = self._require_user(ctx)
+        async with self._db.session() as session:
+            row = await session.get(Question, question_id)
+            if row is None or row.status == "archived":
+                raise NotFound(code="question_not_found", message="题目不存在")
+            if row.scope != "public":
+                raise ValidationFailed(
+                    code="publish_requires_public_scope",
+                    message="只有公共题可以走审核发布",
+                )
+            if row.status == "published":
+                return self._record(row)
+            if row.status == "rejected":
+                raise Conflict(
+                    code="question_rejected", message="已拒绝的题目不能被发布"
+                )
+            if row.status != "pending":
+                raise Conflict(
+                    code="invalid_publish_status",
+                    message=f"只有 pending 公共题可以发布，当前状态：{row.status}",
+                )
+            review_ref = dict(row.source_ref or {})
+            review_ref.update(
+                {
+                    "review_status": "approved",
+                    "reviewed_by": str(reviewer),
+                    "reviewed_at": datetime.now(UTC).isoformat(),
+                    "review_note": note,
+                }
+            )
+            row.source_ref = review_ref
+            row.status = "published"
+            row.version += 1
+            change_note = "publish" + (f": {note}" if note else "")
+            await session.flush()
+            await self._write_version(
+                session, row, change_note, created_by=reviewer
+            )
+            await self._upsert_profile(session, row)
+            await session.flush()
+            await session.refresh(row)
+            return self._record(row)
+
     # ------------------------------------------------------- contributions
     async def submit_contribution(
         self,
@@ -866,13 +931,37 @@ class SqlQuestionBankService(QuestionBankService):
         results: list[dict[str, Any]] = []
         created = duplicates = failed = 0
         async with self._db.session() as session:
-            seen = await self._existing_import_keys(session, user_id)
+            # 只把本批可能命中的 dedupe_key 交给 SQL 过滤：全量 19 万题、
+            # 3000+ 批时按“用户全部 + 全部公共”扫描会退化成 O(n²)。
+            candidate_keys: set[str] = set()
+            for index, raw in enumerate(raw_items):
+                raw_key = (
+                    raw.get("idempotency_key")
+                    if isinstance(raw, dict)
+                    else None
+                )
+                key = (
+                    raw_key
+                    if isinstance(raw_key, str) and raw_key
+                    else (
+                        f"{idempotency_key}:{index}"
+                        if idempotency_key
+                        else None
+                    )
+                )
+                if key:
+                    candidate_keys.add(key)
+            owner_keys, public_keys = await self._existing_import_keys(
+                session, user_id, candidate_keys
+            )
             for index, raw in enumerate(raw_items):
                 try:
                     item = ImportItemIn.model_validate(raw)
                     dedupe_key = item.idempotency_key or (
                         f"{idempotency_key}:{index}" if idempotency_key else None
                     )
+                    # 公共题全局去重（跨管理员）；个人/空间题按 created_by 隔离。
+                    seen = public_keys if item.scope == "public" else owner_keys
                     if dedupe_key and dedupe_key in seen:
                         duplicates += 1
                         results.append(
@@ -1215,7 +1304,11 @@ class SqlQuestionBankService(QuestionBankService):
                 )
             space_id: UUID | None = None
             owner_user_id: UUID | None = None
-            status = "published"
+            # 边界：导入 = 候选，发布需审核。经 import_questions 进入的公共题
+            # 一律落 pending，即使调用方传 published 也不得直接发布；必须由
+            # 平台管理员走 POST /questions/{id}/publish 审核后才能被取题/作答。
+            # 直接 POST /questions（default_source=None）保持原有 published。
+            status = "pending" if default_source == "import" else "published"
         elif scope == "space":
             if ctx.space_id is None:
                 raise ValidationFailed(
@@ -1294,6 +1387,7 @@ class SqlQuestionBankService(QuestionBankService):
             error_taxonomy=list(row.error_taxonomy or []),
             knowledge_point_ids=_uuid_tuple(row.knowledge_point_ids),
             difficulty=row.difficulty,
+            statistical_difficulty=row.statistical_difficulty,
             quality_grade=row.quality_grade,
             status=row.status,
             source=row.source,
@@ -1472,23 +1566,45 @@ class SqlQuestionBankService(QuestionBankService):
         }
 
     async def _existing_import_keys(
-        self, session: AsyncSession, user_id: UUID
-    ) -> dict[str, UUID]:
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        keys: Collection[str],
+    ) -> tuple[dict[str, UUID], dict[str, UUID]]:
+        """(owner_keys, public_keys)：只查本批候选键。
+
+        公共题跨管理员全局去重，个人/空间题按 created_by 隔离。查询用
+        ``key_expr.in_(keys)`` 把扫描范围限定在本批候选键上（空集直接跳过
+        查库）；否则每批都要扫“该用户全部 + 全部公共”的 import 题，19 万题、
+        3000+ 批时会退化为 O(n²)。仅投影 id / import_key / scope，保留原有
+        性能优化（不回拉整份 source_ref JSONB）。
+        """
+
+        if not keys:
+            return {}, {}
+        key_expr = Question.source_ref["import_key"].as_string()
         rows = (
             await session.execute(
-                select(Question.id, Question.source_ref).where(
-                    Question.created_by == user_id,
+                select(Question.id, key_expr, Question.scope).where(
                     Question.source == "import",
+                    key_expr.in_(sorted(keys)),
+                    or_(
+                        Question.created_by == user_id,
+                        Question.scope == "public",
+                    ),
                 )
             )
         ).all()
-        keys: dict[str, UUID] = {}
-        for question_id, source_ref in rows:
-            if isinstance(source_ref, dict):
-                key = source_ref.get("import_key")
-                if isinstance(key, str) and key:
-                    keys[key] = question_id
-        return keys
+        owner_keys: dict[str, UUID] = {}
+        public_keys: dict[str, UUID] = {}
+        for question_id, key, scope in rows:
+            if not isinstance(key, str) or not key:
+                continue
+            if scope == "public":
+                public_keys.setdefault(key, question_id)
+            else:
+                owner_keys.setdefault(key, question_id)
+        return owner_keys, public_keys
 
     def _preprocess_contribution(self, row: Question) -> dict[str, Any]:
         """Deterministic (rules-only) pre-processing; never calls an LLM."""

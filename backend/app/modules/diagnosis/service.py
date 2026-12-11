@@ -34,6 +34,7 @@ from app.kernel.contracts.evidence import (
     HintLevel,
 )
 from app.kernel.db.database import Database
+from app.kernel.grading import GradingSource, resolve_grading
 from app.kernel.errors import (
     Conflict,
     Forbidden,
@@ -381,6 +382,7 @@ class SqlDiagnosisService(DiagnosisService):
     def _node_records(
         nodes: Sequence[models.DiagnosisNode],
     ) -> list[NodeRecord]:
+        # 待审核节点（``is_correct=None``）不进入停诊规则，避免把未判定当答错。
         return [
             NodeRecord(
                 knowledge_point_id=node.knowledge_point_id,
@@ -395,6 +397,7 @@ class SqlDiagnosisService(DiagnosisService):
                 ),
             )
             for node in nodes
+            if node.is_correct is not None
         ]
 
     async def _p_k(
@@ -426,6 +429,9 @@ class SqlDiagnosisService(DiagnosisService):
     ) -> list[DiagnosisVerdictView]:
         grouped: dict[UUID, list[models.DiagnosisNode]] = {}
         for node in nodes:
+            if node.is_correct is None:
+                # 待审核不参与结论；只统计有明确判定的节点。
+                continue
             grouped.setdefault(node.knowledge_point_id, []).append(node)
         views: list[DiagnosisVerdictView] = []
         for knowledge_point_id in sorted(grouped, key=str):
@@ -729,8 +735,11 @@ class SqlDiagnosisService(DiagnosisService):
         session_id: UUID,
         *,
         question_id: UUID,
-        is_correct: bool,
+        is_correct: bool | None = None,
+        submitted_answer: object | None = None,
         duration_ms: int | None = None,
+        task_id: UUID | None = None,
+        tutor_session_id: UUID | None = None,
     ) -> AnswerResult:
         user_id = _require_user(ctx)
         space_id = _require_space(ctx)
@@ -788,31 +797,62 @@ class SqlDiagnosisService(DiagnosisService):
             max(0, int(duration_ms)) if duration_ms is not None else None
         )
 
-        # 阶段 4：唯一写入口——kernel EvidenceEventStore（E1 / L0）。
-        await self._require_evidence().record(
-            ctx,
-            AttemptEventIn(
-                space_id=space_id,
-                user_id=user_id,
-                question_id=question_id,
-                question_version=int(info.version),
-                evidence_type=EvidenceType.E1,
-                hint_level_used=HintLevel.L0,
-                client_attempt_id=uuid5(
-                    NAMESPACE_URL,
-                    f"diagnosis:{session_id}:{question_id}",
-                ),
-                is_correct=bool(is_correct),
-                viewed_solution_before_answer=False,
-                duration_ms=elapsed,
-                step_records={
-                    "source": "diagnosis",
-                    "session_id": str(session_id),
-                },
-            ),
-        )
+        # 阶段 4：共享判分（三态）。主观/无法判定 → pending_review，不写证据。
+        if submitted_answer is not None:
+            verdict = resolve_grading(
+                info.question_type, info.answer, submitted_answer
+            )
+            grading_source = verdict.source
+            resolved_correct = verdict.is_correct
+            evidence_type = verdict.evidence_type
+        else:
+            if is_correct is None:
+                raise ValidationFailed(
+                    "answer_required",
+                    "请提供 is_correct 或 submitted_answer",
+                    details={"question_id": str(question_id)},
+                )
+            grading_source = GradingSource.OBJECTIVE_AUTO
+            resolved_correct = bool(is_correct)
+            evidence_type = EvidenceType.E1
+        pending = grading_source is GradingSource.PENDING_REVIEW
+        step_records: dict[str, object] = {
+            "source": "diagnosis",
+            "session_id": str(session_id),
+            "question_version": int(info.version),
+            "grading_source": grading_source.value,
+        }
+        if task_id is not None:
+            step_records["task_id"] = str(task_id)
+        if tutor_session_id is not None:
+            step_records["tutor_session_id"] = str(tutor_session_id)
 
-        # 阶段 5：落节点、累计题量、按规则判定停诊。
+        # 阶段 5：唯一写入口——kernel EvidenceEventStore（pending 不写）。
+        if not pending:
+            await self._require_evidence().record(
+                ctx,
+                AttemptEventIn(
+                    space_id=space_id,
+                    user_id=user_id,
+                    question_id=question_id,
+                    question_version=int(info.version),
+                    evidence_type=evidence_type or EvidenceType.E1,
+                    hint_level_used=HintLevel.L0,
+                    client_attempt_id=uuid5(
+                        NAMESPACE_URL,
+                        f"diagnosis:{session_id}:{question_id}",
+                    ),
+                    is_correct=bool(resolved_correct),
+                    viewed_solution_before_answer=False,
+                    duration_ms=elapsed,
+                    step_records=step_records,
+                    external_task_id=(
+                        str(task_id) if task_id is not None else None
+                    ),
+                ),
+            )
+
+        # 阶段 6：落节点、累计题量、按规则判定停诊。
         async with self._db.session() as session:
             row = await self._get_owned(session, ctx, session_id)
             if row.status != "active":
@@ -830,7 +870,7 @@ class SqlDiagnosisService(DiagnosisService):
                 difficulty=info.difficulty,
                 order=int(row.asked_count),
                 answered=True,
-                is_correct=bool(is_correct),
+                is_correct=resolved_correct,
                 duration_ms=elapsed,
                 predicted_probability=probability,
             )
@@ -852,7 +892,8 @@ class SqlDiagnosisService(DiagnosisService):
                 stopped=bool(decision.should_stop),
                 stop_reason=decision.reason,
                 question_id=question_id,
-                is_correct=bool(is_correct),
+                is_correct=resolved_correct,
+                grading_source=grading_source.value,
             )
 
     async def stop(

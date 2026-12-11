@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Sequence
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, inspect, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.kernel.contracts.context import RequestContext
@@ -22,9 +22,33 @@ from app.modules.knowledge.contracts import (
     NewKnowledgeNode,
 )
 from app.modules.knowledge.graph_algo import CycleDetected, detect_cycles
-from app.modules.knowledge.models import KnowledgeEdge, KnowledgeNode
+from app.modules.knowledge.models import (
+    KnowledgeEdge,
+    KnowledgeNode,
+    KnowledgeNodeQuestion,
+)
 
 PREREQUISITE = "prerequisite"
+
+PUBLIC_SCOPE = "public"
+COURSE_SCOPE = "course"
+_DELETE_CASCADE_BATCH = 500
+
+
+def _batched(items: Sequence[UUID], size: int) -> list[Sequence[UUID]]:
+    return [items[start : start + size] for start in range(0, len(items), size)]
+
+
+async def _has_mapping_table(session: AsyncSession) -> bool:
+    """True when ``knowledge_node_questions`` exists in the connected schema."""
+
+    table_name = KnowledgeNodeQuestion.__tablename__
+
+    def check(sync_session: object) -> bool:
+        connection = sync_session.connection()  # type: ignore[attr-defined]
+        return inspect(connection).has_table(table_name)
+
+    return bool(await session.run_sync(check))
 
 
 class SqlKnowledgeGraphWriter(KnowledgeGraphWriter):
@@ -38,15 +62,46 @@ class SqlKnowledgeGraphWriter(KnowledgeGraphWriter):
         ctx: RequestContext,
         nodes: Sequence[NewKnowledgeNode],
     ) -> list[UUID]:
-        """Create or update nodes keyed by (stage, subject, code)."""
+        """Create or update nodes keyed by scope.
+
+        ``public`` rows keep the historical ``(stage, subject, code)`` identity;
+        ``course`` rows are keyed by ``(space_id, topic_id, code)`` so two
+        curriculum topics may reuse the same code side by side.
+        """
 
         if not nodes:
             return []
         ids: list[UUID] = []
         async with self._db.session() as session:
             for spec in nodes:
+                scope = spec.scope or PUBLIC_SCOPE
+                if scope not in (PUBLIC_SCOPE, COURSE_SCOPE):
+                    raise ValidationFailed(
+                        code="invalid_node_scope",
+                        message=f"不支持的知识点归属：{scope}",
+                        details={"scope": scope, "code": spec.code},
+                    )
+                topic_id = spec.topic_id
+                if scope == COURSE_SCOPE and topic_id is None:
+                    # A course node without a topic has no stable identity and
+                    # would silently overwrite another course row.
+                    raise ValidationFailed(
+                        code="course_topic_required",
+                        message="课程知识点必须携带 topic_id",
+                        details={"code": spec.code},
+                    )
+                if scope == COURSE_SCOPE:
+                    space_id = spec.space_id or ctx.space_id
+                else:
+                    space_id = spec.space_id
                 node = await self._find_node(
-                    session, spec.stage_tag, spec.subject, spec.code
+                    session,
+                    scope=scope,
+                    stage_tag=spec.stage_tag,
+                    subject=spec.subject,
+                    code=spec.code,
+                    space_id=space_id,
+                    topic_id=topic_id,
                 )
                 if node is None:
                     node = KnowledgeNode(
@@ -56,6 +111,9 @@ class SqlKnowledgeGraphWriter(KnowledgeGraphWriter):
                         code=spec.code,
                         name=spec.name,
                         description=spec.summary,
+                        scope=scope,
+                        space_id=space_id if scope == COURSE_SCOPE else None,
+                        topic_id=topic_id if scope == COURSE_SCOPE else None,
                         parent_id=spec.parent_id,
                         source_ref=spec.source_ref,
                         ordinal=0,
@@ -142,31 +200,52 @@ class SqlKnowledgeGraphWriter(KnowledgeGraphWriter):
         the topic has to take those nodes with it, otherwise they linger as
         orphans that later topics then depend on by accident.
 
-        Edges are removed first because SQLite enforces the foreign keys.
-        Returns the number of nodes deleted.
+        Matching is by the per-topic ``source_ref`` (``curriculum:<topic_id>``),
+        so another course that reuses the same ``code`` is untouched. A
+        space-scoped caller additionally never deletes a course row owned by
+        another space; legacy rows (``space_id`` NULL) stay deletable.
+
+        Edges and question mappings are removed first because SQLite does not
+        enforce ``ON DELETE CASCADE`` by default. Returns the number of nodes
+        deleted.
         """
 
         async with self._db.session() as session:
-            node_ids = list(
-                await session.scalars(
-                    select(KnowledgeNode.id).where(
-                        KnowledgeNode.source_ref == source_ref
+            statement = select(KnowledgeNode.id).where(
+                KnowledgeNode.source_ref == source_ref
+            )
+            if ctx.space_id is not None:
+                statement = statement.where(
+                    or_(
+                        KnowledgeNode.space_id.is_(None),
+                        KnowledgeNode.space_id == ctx.space_id,
                     )
                 )
-            )
+            node_ids = list(await session.scalars(statement))
             if not node_ids:
                 return 0
-            await session.execute(
-                delete(KnowledgeEdge).where(
-                    or_(
-                        KnowledgeEdge.from_node_id.in_(node_ids),
-                        KnowledgeEdge.to_node_id.in_(node_ids),
+            # The mapping table is part of migration 008. An old database (or a
+            # partial-schema diagnostic) may not have it yet; deleting the graph
+            # rows must not fail because of that.
+            has_mapping = await _has_mapping_table(session)
+            for chunk in _batched(node_ids, _DELETE_CASCADE_BATCH):
+                if has_mapping:
+                    await session.execute(
+                        delete(KnowledgeNodeQuestion).where(
+                            KnowledgeNodeQuestion.node_id.in_(chunk)
+                        )
+                    )
+                await session.execute(
+                    delete(KnowledgeEdge).where(
+                        or_(
+                            KnowledgeEdge.from_node_id.in_(chunk),
+                            KnowledgeEdge.to_node_id.in_(chunk),
+                        )
                     )
                 )
-            )
-            await session.execute(
-                delete(KnowledgeNode).where(KnowledgeNode.id.in_(node_ids))
-            )
+                await session.execute(
+                    delete(KnowledgeNode).where(KnowledgeNode.id.in_(chunk))
+                )
             await session.commit()
         return len(node_ids)
 
@@ -174,17 +253,29 @@ class SqlKnowledgeGraphWriter(KnowledgeGraphWriter):
     async def _find_node(
         self,
         session: AsyncSession,
+        *,
+        scope: str,
         stage_tag: str,
         subject: str,
         code: str,
+        space_id: UUID | None,
+        topic_id: UUID | None,
     ) -> KnowledgeNode | None:
-        return await session.scalar(
-            select(KnowledgeNode).where(
+        if scope == COURSE_SCOPE:
+            statement = select(KnowledgeNode).where(
+                KnowledgeNode.scope == COURSE_SCOPE,
+                KnowledgeNode.space_id == space_id,
+                KnowledgeNode.topic_id == topic_id,
+                KnowledgeNode.code == code,
+            )
+        else:
+            statement = select(KnowledgeNode).where(
+                KnowledgeNode.scope == PUBLIC_SCOPE,
                 KnowledgeNode.stage_tag == stage_tag,
                 KnowledgeNode.subject == subject,
                 KnowledgeNode.code == code,
             )
-        )
+        return await session.scalar(statement)
 
     async def _load_edges(self, session: AsyncSession) -> list[tuple[UUID, UUID]]:
         rows = (

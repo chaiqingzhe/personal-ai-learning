@@ -131,6 +131,8 @@ class DocumentListResponse(BaseModel):
 
     items: list[DocumentOut]
     count: int
+    # 全空间文档总数（忽略 limit/offset），供前端分页展示。
+    total: int = 0
 
 
 class ParseTaskListResponse(BaseModel):

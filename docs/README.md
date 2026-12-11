@@ -7,6 +7,7 @@
 | **[QUICKSTART.md](QUICKSTART.md)** | 5 分钟启动、环境配置、常用命令、开发约定 | **所有新开发者第一站** |
 | **[API_REFERENCE.md](API_REFERENCE.md)** | 全部 API 端点速查（按模块分组，含鉴权标记） | 前后端联调 |
 | **[KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)** | 已知未就绪项：安全、空转能力、闭环缺口 | 想了解真实状态 / 找入手点 |
+| **[BUILD_DB_QUESTIONBANK_LIBRARY.md](BUILD_DB_QUESTIONBANK_LIBRARY.md)** | 建库 / 题库 / 资料库 / 检索的搭建与验收（配套 [examples/](examples/)） | 想灌内容、接解析、跑检索 |
 | **[../deploy/README.md](../deploy/README.md)** | 部署模板占位符替换说明 | 部署到服务器 |
 
 ## 核心规约（当前有效）

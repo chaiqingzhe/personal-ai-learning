@@ -17,6 +17,8 @@ class QuestionCandidate:
     knowledge_point_ids: tuple[UUID, ...] = ()
     stage_tag: str | None = None
     quality_grade: str | None = None
+    #: Wave 1 统计标定难度（IRT 等）；选择器在开关开启时才消费。
+    statistical_difficulty: float | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
 

@@ -31,6 +31,10 @@ class QuestionInfo:
     stem: str
     answer: dict
     solution_steps: list[dict]
+    #: 当前行状态（public 可见性要求 published；空间题也用它做课程候选门禁）。
+    status: str = "published"
+    #: Wave 1 统计标定难度（IRT 等）；``None`` 表示未标定，不能替代人工难度。
+    statistical_difficulty: float | None = None
 
 
 class QuestionBankService(ABC):

@@ -11,12 +11,16 @@
 3. **不进生产镜像**：这些库只登记在 ``requirements-eval.txt``，不在
    ``pyproject.toml``；``torch`` 永远不会被本模块引用。
 
-**V1 的诚实边界**（CONTRACTS §6「V1 不实现训练，只提供接口、三档口径与
-门槛」）：V1 的适配器只做「可用性探测 + ``attempt_events`` → 各库输入格式
-的纯数据转换」，**不训练、不推理**。依赖齐全时调用 ``predict`` 会抛
-:class:`BackendNotReady`（``reason=v1_interface_only``），报告同样降级为
-``skipped``——这是刻意为之，不是未完成：V1 的验收标准是三档口径与门槛可
-执行，训练进 V2 离线脚本。
+**已实现的真实推理边界**（2026-12-06 起）：
+
+* **pyBKT**：真正 ``fit``（在训练集上按技能拟合）→ ``predict``（对评估集
+  逐条给出 ``correct_predictions``）。没有训练集时抛
+  :class:`BackendNotReady`（``reason=pybkt_requires_train_split``），因为
+  「用测试集自己训练」会前视泄漏，宁可降级为 ``skipped``。
+* **py-irt / PyEdmine**：仍只做「可用性探测 + 数据格式适配」，``predict``
+  恒抛 :class:`BackendNotReady`（``reason=v2_training_not_wired``）。它们
+  依赖 torch 且需要题目参数标定/统一实验底座，属于 V2 离线脚本，不应在
+  admin 请求里隐式训练。
 
 许可证提醒：**只读不复制**。适配器不 vendoring 任何上游代码；各库许可证
 见 :data:`BACKEND_SPECS`，首次 ``import`` 前须把 LICENSE 原文归档进
@@ -148,11 +152,13 @@ def _module_available(import_name: str) -> bool:
 
 
 class OptionalBackendAdapter:
-    """可选后端的公共实现：探测 → 懒加载 → 数据转换（V1 不训练）。"""
+    """可选后端的公共实现：探测 → 懒加载 → 数据转换（默认不训练）。"""
 
     SPEC: BackendSpec = BACKEND_SPECS[0]
     name = "pybkt"
     provides_interval = False
+    #: ``v1_interface_only`` = 只有数据适配；``fit_predict`` = 真训练+推理。
+    model_implementation = "v1_interface_only"
 
     def __init__(self, spec: BackendSpec | None = None) -> None:
         self.spec = spec or self.SPEC
@@ -249,10 +255,10 @@ class OptionalBackendAdapter:
         *,
         history: Sequence[EvalRecord] = (),
     ) -> tuple[Prediction, ...]:
-        """V1：依赖缺失 → ``OptionalDependencyMissing``；依赖在 → ``BackendNotReady``。"""
+        """默认后端：依赖缺失 → ``OptionalDependencyMissing``；依赖在 → ``BackendNotReady``。"""
 
         self.load()
-        raise BackendNotReady(self.spec.name, reason="v1_interface_only")
+        raise BackendNotReady(self.spec.name, reason="v2_training_not_wired")
 
     # -- 描述 ------------------------------------------------------------
     def describe(self) -> dict[str, Any]:
@@ -263,7 +269,7 @@ class OptionalBackendAdapter:
             "import_name": self.spec.import_name,
             "available": available,
             "status": "available" if available else "missing",
-            "model_implementation": "v1_interface_only",
+            "model_implementation": self.model_implementation,
             "data_format": self.spec.data_format,
             "license": self.spec.license,
             "upstream": self.spec.upstream,
@@ -274,15 +280,102 @@ class OptionalBackendAdapter:
 
 
 class PyBKTAdapter(OptionalBackendAdapter):
-    """pyBKT：技能级 KT，``long_table(user_id, skill_name, correct)``。"""
+    """pyBKT：技能级 KT，``long_table(user_id, skill_name, correct)``。
+
+    真实推理协议（与 :class:`ProbabilityBaseline` 对齐）：
+
+    * ``history`` 是训练集，按 ``skill_name`` 逐技能拟合 BKT 参数；
+    * ``evaluated`` 是评估集，逐条输出下一时刻「答对」的概率；
+    * 没有 ``history`` 时拒绝训练（避免测试集前视泄漏），runner 记为 skipped；
+    * 未在训练集出现过的技能/用户，pyBKT 自身回退到 0.5 先验，这里再兜底
+      一次（NaN/缺行 → 0.5），保证预测条数与 ``evaluated`` 严格同序对齐。
+    """
 
     SPEC = BACKEND_SPECS[0]
+    model_implementation = "fit_predict"
+    #: 固定种子保证同一数据集两次运行给出相同参数（报告可复现）。
+    SEED = 20260101
 
     def _rows(self, interactions: Sequence[Mapping[str, Any]]) -> list[list[Any]]:
         return [
             [item["user_id"], item["skill"], item["correct"]]
             for item in interactions
         ]
+
+    def predict(
+        self,
+        evaluated: Sequence[EvalRecord],
+        *,
+        history: Sequence[EvalRecord] = (),
+    ) -> tuple[Prediction, ...]:
+        if not evaluated:
+            return ()
+        if not history:
+            raise BackendNotReady(
+                self.spec.name, reason="pybkt_requires_train_split"
+            )
+
+        self.load()
+        try:
+            import pandas as pd  # noqa: PLC0415 - 可选依赖，只在真推理时导入
+            from pyBKT.models import Model  # noqa: PLC0415
+        except Exception as exc:  # noqa: BLE001 - 半残安装也走降级
+            raise OptionalDependencyMissing(
+                self.spec.name,
+                module="pyBKT.models",
+                hint=self.installation_hint(),
+            ) from exc
+
+        train_frame = self._frame(pd, history, split="train")
+        eval_frame = self._frame(pd, evaluated, split="eval")
+        try:
+            model = Model(seed=self.SEED, num_fits=1, parallel=False)
+            model.fit(data=train_frame)
+            predicted = model.predict(data=eval_frame)
+        except Exception as exc:  # noqa: BLE001 - 拟合不收敛等 → 降级而非 500
+            raise BackendNotReady(
+                self.spec.name,
+                reason=f"pybkt_fit_failed:{type(exc).__name__}",
+            ) from exc
+
+        probabilities: dict[int, float] = {}
+        # 注意：pandas 的 itertuples 会把 ``_row_id`` 改名为 ``_N``，所以这里
+        # 直接按列取值，避免预测静默全部回退到 0.5。
+        if "_row_id" in predicted.columns and "correct_predictions" in predicted.columns:
+            for raw_id, raw_probability in zip(
+                predicted["_row_id"].tolist(),
+                predicted["correct_predictions"].tolist(),
+            ):
+                try:
+                    value = float(raw_probability)
+                except (TypeError, ValueError):
+                    continue
+                if value != value:  # NaN
+                    continue
+                probabilities[int(raw_id)] = min(max(value, 0.0), 1.0)
+
+        return tuple(
+            Prediction(probability=probabilities.get(index, 0.5))
+            for index in range(len(evaluated))
+        )
+
+    @staticmethod
+    def _frame(pd: Any, records: Sequence[EvalRecord], *, split: str) -> Any:
+        """把 ``EvalRecord`` 转成 pyBKT 认的长表；``_row_id`` 用于回填顺序。"""
+
+        return pd.DataFrame(
+            [
+                {
+                    "user_id": record.user_id,
+                    "skill_name": record.knowledge_point_id or record.question_id,
+                    "correct": 1 if record.is_correct else 0,
+                    "order_id": record.order,
+                    "_row_id": index,
+                    "_split": split,
+                }
+                for index, record in enumerate(records)
+            ]
+        )
 
 
 class PyIrtAdapter(OptionalBackendAdapter):
@@ -342,9 +435,14 @@ def missing_backend_reason(name: str) -> str:
         return (
             f"缺少可选依赖 {spec.import_name}：{installation_hint(spec.requirement)}"
         )
+    if name == "pybkt":
+        return (
+            "pyBKT 已安装；评估时会在训练集上逐技能拟合，"
+            "没有训练切分则跳过（避免前视泄漏）"
+        )
     return (
-        f"{spec.import_name} 已安装，但 V1 只提供接口与数据适配"
-        "（CONTRACTS §6：V1 不训练）"
+        f"{spec.import_name} 已安装，但只提供接口与数据适配"
+        "（训练/推理属于 V2 离线脚本）"
     )
 
 

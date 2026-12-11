@@ -98,6 +98,9 @@ services:
       APP_GATEWAY_API_KEY: ${APP_GATEWAY_API_KEY:-}
       APP_DEV_AUTH_ENABLED: ${APP_DEV_AUTH_ENABLED:-false}
       APP_CORS_ORIGINS: ${APP_CORS_ORIGINS:-["http://localhost:5173","http://127.0.0.1:5173"]}
+      # 可选 ARQ 异步通道：默认 false，保持 BackgroundTasks + DB 轮询；
+      # 显式设为 true 才入队到 worker（Redis 已在 compose 中就绪）。
+      APP_ARQ_ENABLED: ${APP_ARQ_ENABLED:-false}
       # /metrics 里的 platform_backup_* 指标读这个状态文件（由 backup 服务写）；
       # 只读挂载，backend 本身永不写备份目录。
       APP_BACKUP_STATE_FILE: /app/backups/.last_backup.json
@@ -105,6 +108,9 @@ services:
       - "${BACKEND_PORT:-8000}:8000"
     volumes:
       - backups:/app/backups:ro
+      # 上传原件与解析产物：parse_storage.local_root 默认 ./data/objects（WORKDIR=/app）。
+      # worker 必须共享同一命名卷，否则跨进程读不到彼此的文件。
+      - objects:/app/data/objects
     healthcheck:
       # slim 镜像没有 curl，用 Python 标准库探 /api/v1/health
       test:
@@ -128,6 +134,87 @@ services:
       start_period: 20s
     # 迁移在镜像入口执行（见 backend/Dockerfile 的 CMD），失败即启动失败，
     # 不会出现「容器活着但表没建」的半死状态。
+
+  # 可选 ARQ worker：与 backend 共用镜像/依赖，只把入口换成 ARQ WorkerSettings。
+  # 真正的解析状态机仍是 DB 里的 parse_tasks（ARQ 只负责触发 process_task）；
+  # APP_ARQ_ENABLED=false（默认）时 API 不会入队，本服务空转；显式开启后才消费。
+  # depends_on backend(healthy) 确保 backend 已完成 alembic upgrade head。
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: personal-ai-learning-backend:latest
+    container_name: pal-worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-prod}
+      APP_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-learning}
+      APP_REDIS_URL: redis://redis:6379/0
+      APP_JWT_SECRET: ${APP_JWT_SECRET:-dev-insecure-secret-change-me-32bytes-min}
+      APP_JWT_ALGORITHM: ${APP_JWT_ALGORITHM:-HS256}
+      APP_GATEWAY_BASE_URL: ${APP_GATEWAY_BASE_URL:-http://host.docker.internal:8001}
+      APP_GATEWAY_API_KEY: ${APP_GATEWAY_API_KEY:-}
+      APP_ARQ_ENABLED: ${APP_ARQ_ENABLED:-false}
+    # 与 backend 共享同一对象存储卷（上传原件 / 解析产物）。
+    volumes:
+      - objects:/app/data/objects
+    command: ["arq", "app.modules.ingestion.arq_worker.WorkerSettings"]
+
+  # 独立标定服务（Wave 2-D）：独立镜像 / 独立依赖（torch / py-irt / edmine /
+  # fsrs-optimizer），**不进 backend 镜像**（项目书 1.2 / 7.6）。
+  #
+  # 默认不启动、不阻断 main：profiles: ["eval"] + restart: "no"。
+  #   显式跑一次（推荐）：
+  #     docker compose --profile eval run --rm eval-worker
+  #   开关关闭（默认 APP_CALIBRATION_ENABLED=false）时只打印 disabled 并退出 0；
+  #   样本不足 / 依赖缺失 / 模型失败同样是 skipped，不写库、不阻断。
+  #   真正开启回写：
+  #     APP_CALIBRATION_ENABLED=true docker compose --profile eval run --rm eval-worker
+  #   space 模式（严格空间隔离）：
+  #     docker compose --profile eval run --rm eval-worker \
+  #       python -m eval_worker --enable --mode space --space-id <uuid>
+  eval-worker:
+    profiles: ["eval"]
+    build:
+      context: ./backend
+      dockerfile: eval_worker/Dockerfile
+    image: personal-ai-learning-eval-worker:latest
+    container_name: pal-eval-worker
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      APP_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-learning}
+      APP_CALIBRATION_ENABLED: ${APP_CALIBRATION_ENABLED:-false}
+      APP_CALIBRATION_MODEL: ${APP_CALIBRATION_MODEL:-py-irt}
+      APP_CALIBRATION_MODE: ${APP_CALIBRATION_MODE:-public}
+      APP_CALIBRATION_SPACE_ID: ${APP_CALIBRATION_SPACE_ID:-}
+      APP_CALIBRATION_MIN_ATTEMPTS: ${APP_CALIBRATION_MIN_ATTEMPTS:-50}
+      APP_CALIBRATION_MIN_USERS: ${APP_CALIBRATION_MIN_USERS:-2}
+      APP_CALIBRATION_MAX_RECORDS: ${APP_CALIBRATION_MAX_RECORDS:-50000}
+      APP_CALIBRATION_EPOCHS: ${APP_CALIBRATION_EPOCHS:-1500}
+      APP_CALIBRATION_EXCLUDE_USER_IDS: ${APP_CALIBRATION_EXCLUDE_USER_IDS:-}
+      APP_CALIBRATION_EXCLUDE_EMAIL_SUFFIXES: ${APP_CALIBRATION_EXCLUDE_EMAIL_SUFFIXES:-@example.com,@example.org,@test.local,@localhost,@invalid}
+    command:
+      - python
+      - -m
+      - eval_worker
+      - --report
+      - /tmp/eval-report.json
+    # 只读数据库即可；报告落在容器 /tmp，不写共享卷。
+    read_only: true
+    tmpfs:
+      - /tmp
 
   # 一次性备份任务（默认不随 `up -d` 启动；用 --profile tools 显式运行）：
   #   docker compose --profile tools run --rm backup
@@ -158,3 +245,5 @@ volumes:
   pgdata:
   redisdata:
   backups:
+  # 解析对象存储（backend 写入、worker 读取，反之亦然）。
+  objects:

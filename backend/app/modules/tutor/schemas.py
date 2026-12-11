@@ -16,10 +16,30 @@ _STRICT = ConfigDict(extra="forbid")
 
 
 # --------------------------------------------------------------------- requests
+class SessionMaterial(BaseModel):
+    """材料定位（B3 验收 3）：这是哪份材料、在材料里的哪一处。
+
+    ``title`` 必填（哪怕是「课程节点：一元一次方程」这种合成标题）；
+    ``locator``、``resource_id``、``href`` 都可空——能做到哪一步取决于上游有没有。
+    """
+
+    model_config = _STRICT
+
+    title: str = Field(min_length=1, max_length=200)
+    locator: str | None = Field(default=None, max_length=200)
+    resource_id: UUID | None = None
+    href: str | None = Field(default=None, max_length=500)
+
+
 class SessionCreateRequest(BaseModel):
     model_config = _STRICT
 
     question_id: UUID | None = None
+    # 为什么选这道题（课程节点 / 薄弱点 / 用户自选）。可空 = 自由提问。
+    selection_reason: str | None = Field(default=None, max_length=500)
+    material: SessionMaterial | None = None
+    # 从课程节点进来时带上该节点，会话与知识节点建立真实关联（B3 验收 1）。
+    node_id: UUID | None = None
 
 
 class TurnRequest(BaseModel):
@@ -95,8 +115,35 @@ class SessionResponse(BaseModel):
     max_hint_level_used: str
     # N1: E3 复测本应创建但 planning 暂不可用，下一次交互会重试。
     retest_pending: bool = False
+    # B3 验收 3：会话自带的选题原因 + 材料定位（历史会话/自由提问为空）。
+    selection_reason: str | None = None
+    material: SessionMaterial | None = None
+    # B3 验收 1：从课程节点进来时挂上的知识节点。
+    node_id: UUID | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+
+class TurnRecord(BaseModel):
+    """一个已落库的回合（用于刷新后恢复对话，B3 验收 4）。"""
+
+    model_config = _STRICT
+
+    turn_id: UUID
+    turn_index: int
+    role: str
+    content: str
+    hint_level: str | None
+    degraded: bool
+    created_at: datetime | None = None
+
+
+class TurnsResponse(BaseModel):
+    model_config = _STRICT
+
+    session_id: UUID
+    items: list[TurnRecord]
+    total: int
 
 
 class TurnResponse(BaseModel):
@@ -311,8 +358,11 @@ __all__ = [
     "RubricRequest",
     "RubricResponse",
     "SessionCreateRequest",
+    "SessionMaterial",
     "SessionResponse",
     "SolutionResponse",
+    "TurnRecord",
     "TurnRequest",
     "TurnResponse",
+    "TurnsResponse",
 ]

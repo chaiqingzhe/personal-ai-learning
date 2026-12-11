@@ -1,0 +1,68 @@
+{
+  "package_version": "a1-fixture-1.0",
+  "snapshot_id": "snap-a1-fixture-2026-12-08",
+  "sources": [
+    {
+      "source_id": "CJEval",
+      "dataset": "CJEval",
+      "source_verified": true,
+      "rights_scope": "public-benchmark",
+      "license": "public benchmark",
+      "upstream_version": "2024-06",
+      "stage_tag": "middle",
+      "subject": "math",
+      "grade": "七年级",
+      "edition": "人教版",
+      "chapter": "有理数"
+    },
+    {
+      "source_id": "CMMLU",
+      "dataset": "CMMLU",
+      "source_verified": true,
+      "rights_scope": "CC-BY-NC-4.0",
+      "license": "CC-BY-NC-4.0",
+      "upstream_version": "2024-05",
+      "stage_tag": "college",
+      "subject": "professional_accounting",
+      "grade": "大学",
+      "edition": "通用",
+      "chapter": "专业会计"
+    },
+    {
+      "source_id": "Unverified",
+      "dataset": "Unverified",
+      "source_verified": false,
+      "rights_scope": "unknown",
+      "license": "",
+      "upstream_version": "v0",
+      "stage_tag": "middle"
+    },
+    {
+      "source_id": "NoRights",
+      "dataset": "NoRights",
+      "source_verified": true,
+      "rights_scope": "",
+      "license": "",
+      "upstream_version": "v1",
+      "stage_tag": "middle"
+    }
+  ],
+  "files": [
+    {
+      "path": "middle/a_valid.json",
+      "sha256": "da5d0cb08e30e4202f1963538d03fedd50233372e94c77becbf83fa09c1939b4"
+    },
+    {
+      "path": "middle/b_problems.json",
+      "sha256": "6912904547a09ca998ee5e410243de150e80bd6ebdf37bdec277ea4505d462ee"
+    },
+    {
+      "path": "middle/c_duplicates.json",
+      "sha256": "533a6a2275477ca643e13fc854e89d00e26ecfe1ca3592b807ec42fc1980fbb2"
+    },
+    {
+      "path": "college/d_college.json",
+      "sha256": "31ff4357c0d35630d687383afa60fa4fefbcf742909a9519730759eaa514e00a"
+    }
+  ]
+}

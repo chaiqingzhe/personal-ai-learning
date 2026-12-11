@@ -20,10 +20,7 @@ import time
 from typing import Mapping, Sequence
 
 from app.kernel.db.database import Database
-from app.modules.evaluation.adapters import (
-    backend_adapter,
-    missing_backend_reason,
-)
+from app.modules.evaluation.adapters import backend_adapter
 from app.modules.evaluation.baselines import (
     BASELINE_FACTORIES,
     Prediction,
@@ -32,7 +29,6 @@ from app.modules.evaluation.baselines import (
 from app.modules.evaluation.contracts import (
     COVERAGE_TOLERANCE,
     ECE_ABS_LIMIT,
-    LOCAL_MODELS,
     MIN_COVERAGE_SAMPLE,
     MIN_SWITCH_SAMPLE,
     BackendNotReady,
@@ -165,28 +161,9 @@ class OfflineEvaluationRunner(EvaluationRunner):
         test: EvalDataset,
         train: EvalDataset,
     ) -> ModelResult:
-        if model_name not in LOCAL_MODELS and model_name not in self._adapters:
-            # 可选后端：先给出降级原因，再尝试（尝试也只会抛同一类异常）。
-            predictor = self._predictor(model_name, request)
-            try:
-                predictor.predict(test.records, history=train.records)
-            except (OptionalDependencyMissing, BackendNotReady) as exc:
-                return ModelResult(
-                    model_name=model_name,
-                    status="skipped",
-                    reason=str(exc),
-                    sample_count=0,
-                    metrics={},
-                    cold_start={},
-                    warnings=(
-                        f"{model_name} 已跳过：{missing_backend_reason(model_name)}",
-                    ),
-                )
-            # 生产上走不到：真适配器一定抛 BackendNotReady。自定义适配器除外。
-            return self._score(
-                model_name, predictor, request=request, test=test, train=train
-            )
-
+        # 不再先跑一次 predict 做「探测」：pyBKT 的 predict 是真实拟合，
+        # 探测一次会让同一个训练集拟合两遍。_score 内部已经捕获
+        # OptionalDependencyMissing / BackendNotReady 并降级为 skipped。
         predictor = self._predictor(model_name, request)
         return self._score(
             model_name, predictor, request=request, test=test, train=train

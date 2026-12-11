@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import logging
 import math
-import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -55,6 +54,11 @@ from app.kernel.contracts.evidence import (
     HintLevel,
 )
 from app.kernel.db.database import Database
+from app.kernel.grading import (
+    GradingResult,
+    GradingSource,
+    resolve_grading,
+)
 from app.kernel.errors import (
     AppError,
     Conflict,
@@ -1028,16 +1032,22 @@ class SqlAssessmentService(AssessmentService):
                 details={"deadline_at": config.get("deadline_at")},
             )
 
-        # 阶段 2：纯函数判分（不看时间、不写库）。
-        verdicts: dict[UUID, bool | None] = {}
+        # 阶段 2：共享判分契约（三态；主观题 → pending_review，不写证据）。
+        verdicts: dict[UUID, GradingResult] = {}
         for item in items:
             if item.answer is None:
                 continue
             info = previews.get(item.question_id)
             if info is None:
-                verdicts[item.id] = None
+                verdicts[item.id] = GradingResult(
+                    is_correct=None,
+                    source=GradingSource.PENDING_REVIEW,
+                    evidence_type=None,
+                    evidence_weight=None,
+                    independent=False,
+                )
                 continue
-            verdicts[item.id] = grade_answer(
+            verdicts[item.id] = resolve_grading(
                 info.question_type, info.answer, item.answer
             )
 
@@ -1047,7 +1057,7 @@ class SqlAssessmentService(AssessmentService):
         evidence_failed = 0
         for item in items:
             verdict = verdicts.get(item.id)
-            if verdict is None:
+            if verdict is None or verdict.pending:
                 continue
             info = previews.get(item.question_id)
             if info is None:
@@ -1066,7 +1076,7 @@ class SqlAssessmentService(AssessmentService):
                             NAMESPACE_URL,
                             f"assessment:{assessment_id}:{item.question_id}",
                         ),
-                        is_correct=bool(verdict),
+                        is_correct=bool(verdict.is_correct),
                         viewed_solution_before_answer=False,
                         duration_ms=item.duration_ms,
                         step_records={
@@ -1074,7 +1084,9 @@ class SqlAssessmentService(AssessmentService):
                             "assessment_id": str(assessment_id),
                             "kind": kind,
                             "question_type": info.question_type,
-                            "auto_graded": True,
+                            "grading_source": verdict.source.value,
+                            "auto_graded": verdict.source
+                            is GradingSource.OBJECTIVE_AUTO,
                         },
                     ),
                 )
@@ -1102,7 +1114,10 @@ class SqlAssessmentService(AssessmentService):
                 if item.answer is None:
                     item.is_correct = None
                 else:
-                    item.is_correct = verdicts.get(item.id)
+                    verdict_row = verdicts.get(item.id)
+                    item.is_correct = (
+                        None if verdict_row is None else verdict_row.is_correct
+                    )
 
             aggregation = self._aggregate(items, previews)
             previous = await self._previous_capability_scores(
@@ -1405,6 +1420,16 @@ class SqlAssessmentService(AssessmentService):
             capability_radar=tuple(radar_rows("capability_radar")),
             weak_points=tuple(radar_rows("weak_points")),
         )
+
+
+# 共享判分契约的权威实现：覆盖上方同名本地定义（历史上从本模块导出），
+# 保证 ``assessment.grade_answer is kernel.grading.grade_answer``，行为不变。
+from app.kernel.grading import (  # noqa: E402  (intentional re-export)
+    answers_equal,
+    extract_answer_value,
+    grade_answer,
+    normalise_scalar,
+)
 
 
 __all__ = [

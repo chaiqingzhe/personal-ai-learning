@@ -31,6 +31,7 @@ from app.modules.evaluation.cli import main as cli_main
 from app.modules.evaluation.contracts import (
     COLD_START_SPLITS,
     SUPPORTED_MODELS,
+    BackendNotReady,
     ColdStartSplit,
     DatasetSource,
     EvaluationRequest,
@@ -535,11 +536,18 @@ def test_optional_backends_degrade_to_skipped() -> None:
             resamples=20,
         )
         report = await OfflineEvaluationRunner().run(request)
-        for name in ("pybkt", "py_irt", "pyedmine"):
+        for name in ("py_irt", "pyedmine"):
             result = report.model(name)
             assert result is not None
             assert result.status == "skipped"
             assert result.reason
+        pybkt_result = report.model("pybkt")
+        assert pybkt_result is not None
+        if PyBKTAdapter().is_available():
+            # 装了 pyBKT：有训练切分就真拟合；没有则仍是 skipped。
+            assert pybkt_result.status in {"ok", "skipped"}
+        else:
+            assert pybkt_result.status == "skipped"
         assert report.model("rule_beta").status == "ok"
         assert any("已跳过" in warning for warning in report.warnings)
 
@@ -551,7 +559,8 @@ def test_optional_backend_availability_and_hints() -> None:
         adapter = backend_adapter(name)
         assert isinstance(adapter.is_available(), bool)
         descriptor = adapter.describe()
-        assert descriptor["model_implementation"] == "v1_interface_only"
+        expected = "fit_predict" if name == "pybkt" else "v1_interface_only"
+        assert descriptor["model_implementation"] == expected
         assert descriptor["status"] in {"available", "missing"}
         assert descriptor["install_hint"]
         assert descriptor["license"]
@@ -591,6 +600,47 @@ def test_optional_backend_data_conversion() -> None:
     assert pybkt_rows[0][1] == "kp1"
     py_irt_rows = PyIrtAdapter().convert(evaluated, history=history)["rows"]
     assert py_irt_rows[0][1] in {"q1", "q2", "q3"}
+
+
+def test_pybkt_requires_train_history() -> None:
+    """没有训练切分时拒绝用测试集自训：必须降级而不是前视泄漏。"""
+
+    records = load_fixture("eval_basic.json").records
+    with pytest.raises(BackendNotReady) as excinfo:
+        PyBKTAdapter().predict(records)
+    assert excinfo.value.reason == "pybkt_requires_train_split"
+
+
+@pytest.mark.skipif(
+    not PyBKTAdapter().is_available(),
+    reason="pyBKT 未安装（离线评估可选依赖）",
+)
+def test_pybkt_fits_and_predicts_on_synthetic_data() -> None:
+    """装了 pyBKT 就真拟合、真预测：长度对齐、概率合法、不是常数 0.5。"""
+
+    rows = []
+    for user in ("u1", "u2", "u3", "u4"):
+        for skill in ("kp1", "kp2"):
+            for index in range(8):
+                rows.append(
+                    {
+                        "userId": user,
+                        "questionId": f"q_{user}_{skill}_{index}",
+                        "knowledgePointId": skill,
+                        "evidenceType": "E1",
+                        "isCorrect": (index + len(user) + len(skill)) % 3 != 0,
+                        "createdAt": (
+                            datetime(2026, 1, 1, tzinfo=timezone.utc)
+                            + timedelta(minutes=index)
+                        ).isoformat(),
+                    }
+                )
+    records = records_from_mappings(rows)
+    train, test = records[:56], records[56:]
+    predictions = PyBKTAdapter().predict(test, history=train)
+    assert len(predictions) == len(test)
+    assert all(0.0 <= item.probability <= 1.0 for item in predictions)
+    assert len({round(item.probability, 6) for item in predictions}) > 1
 
 
 # ---------------------------------------------------------------------------
@@ -749,10 +799,12 @@ def test_api_baselines_lists_backends(client) -> None:
         "py_irt",
         "pyedmine",
     }
-    assert all(
-        item["model_implementation"] == "v1_interface_only"
-        for item in payload["backends"]
-    )
+    implementations = {
+        item["name"]: item["model_implementation"] for item in payload["backends"]
+    }
+    assert implementations["pybkt"] == "fit_predict"
+    assert implementations["py_irt"] == "v1_interface_only"
+    assert implementations["pyedmine"] == "v1_interface_only"
 
 
 def test_api_run_requires_admin(client) -> None:

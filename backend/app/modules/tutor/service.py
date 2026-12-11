@@ -45,6 +45,7 @@ from app.modules.tutor.contracts import (
     TutorService,
     TutorTurnResult,
     TurnInput,
+    TurnRecordView,
     TurnRole,
 )
 from app.modules.tutor.ladder import (
@@ -318,6 +319,9 @@ class DefaultTutorService(TutorService):
             force_e3=row.force_e3,
             max_hint_level_used=row.max_hint_level_used,
             retest_pending=row.retest_pending,
+            selection_reason=row.selection_reason,
+            material=row.selection_material,
+            node_id=row.node_id,
             created_at=row.created_at,
             updated_at=row.updated_at,
         )
@@ -342,6 +346,19 @@ class DefaultTutorService(TutorService):
         try:
             return self.services.get(contract, requester="tutor")
         except Exception:  # noqa: BLE001
+            return None
+
+    def _resolve_graph_service(self) -> Any | None:
+        """``knowledge`` 契约：课程节点是否存在且在该空间可见。"""
+
+        if self.services is None:
+            return None
+        contract = _load_contract("app.modules.knowledge.contracts", "KnowledgeGraphService")
+        if contract is None:
+            return None
+        try:
+            return self.services.get(contract, requester="tutor")
+        except Exception:  # noqa: BLE001 - 极简装配下没有图谱服务
             return None
 
     def _resolve_retest_trigger(self) -> Any | None:
@@ -573,6 +590,9 @@ class DefaultTutorService(TutorService):
         ctx: RequestContext,
         *,
         question_id: UUID | None = None,
+        selection_reason: str | None = None,
+        material: dict[str, Any] | None = None,
+        node_id: UUID | None = None,
     ) -> TutorSessionView:
         space_id = self._require_space(ctx)
         user_id = self._require_user(ctx)
@@ -585,6 +605,18 @@ class DefaultTutorService(TutorService):
                     info = None
                 if info is None:
                     raise NotFound("question_not_found", "题目不存在或不可见")
+        if node_id is not None:
+            # 节点必须存在、且没被当前空间的 override 移除（``knowledge.get_node``
+            # 负责这两条）；知识图本身是全局共享的，这里不做 stage/topic 归属校验。
+            # 不留下一个指向空气的会话。
+            graph = self._resolve_graph_service()
+            if graph is None:
+                # 校验不了就不假装挂上了：宁可让用户重试，也不写一个假 node_id。
+                raise ValidationFailed(
+                    "knowledge_unavailable",
+                    "知识图谱服务暂不可用，无法确认这个课程节点，请稍后重试",
+                )
+            await graph.get_node(ctx, node_id)
         cfg = self._ladder_config(space_id, auto_hint=False)
         row = TutorSession(
             space_id=space_id,
@@ -596,6 +628,11 @@ class DefaultTutorService(TutorService):
             status=SessionStatus.ACTIVE.value,
             auto_hint=bool(cfg.auto_hint),
             max_hint_level_used="L0",
+            selection_reason=(selection_reason.strip() or None)
+            if selection_reason is not None
+            else None,
+            selection_material=material,
+            node_id=node_id,
         )
         async with self.db.session() as session:
             session.add(row)
@@ -611,6 +648,39 @@ class DefaultTutorService(TutorService):
         row = await self._fetch_row(ctx, session_id)
         cfg = self._ladder_config(row.space_id, auto_hint=row.auto_hint)
         return self._view(row, cfg)
+
+    async def list_turns(
+        self,
+        ctx: RequestContext,
+        session_id: UUID,
+        *,
+        after_index: int | None = None,
+    ) -> list[TurnRecordView]:
+        """Persisted turns, oldest first (B3 验收 4).
+
+        ``_fetch_row`` enforces space *and* user scope, so another learner's
+        dialogue is never readable even with a guessed session id.
+        ``after_index`` lets the client poll for only the new tail.
+        """
+        await self._fetch_row(ctx, session_id)
+        statement = select(TutorTurn).where(TutorTurn.session_id == session_id)
+        if after_index is not None:
+            statement = statement.where(TutorTurn.turn_index > after_index)
+        statement = statement.order_by(TutorTurn.turn_index.asc())
+        async with self.db.session() as session:
+            rows = (await session.execute(statement)).scalars().all()
+        return [
+            TurnRecordView(
+                turn_id=row.id,
+                turn_index=row.turn_index,
+                role=row.role,
+                content=row.content,
+                hint_level=row.hint_level,
+                degraded=row.degraded,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ]
 
     # ------------------------------------------------------------------ turns
     async def respond(

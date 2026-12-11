@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { ApiError } from '../../kernel/api/client';
 import { useAuth } from '../../kernel/auth/useAuth';
@@ -11,6 +11,11 @@ import { LoadingBlock } from '../../kernel/ui/Loading';
 import { useToast } from '../../kernel/ui/Toast';
 import { isUuid } from '../../kernel/utils/uuid';
 import { createTutorSession, listTutorQuestions } from './api';
+import type { CreateSessionOptions } from './api';
+import type { Question } from '../../kernel/api/types';
+import { parseSessionHandoff } from './deeplink';
+import type { ParsedHandoff } from './deeplink';
+import { sessionContextFor } from './selection';
 import {
   describeTutorError,
   formatClock,
@@ -70,6 +75,7 @@ function writeRecentSession(recent: RecentSession): void {
 export default function TutorHomePage(): ReactElement {
   const { currentSpaceId } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const toast = useToast();
 
   const [recent] = useState<RecentSession | null>(() => readRecentSession());
@@ -86,13 +92,22 @@ export default function TutorHomePage(): ReactElement {
     navigate(`/tutor/${sessionId}`, initialMessage ? { state: { initialMessage } } : undefined);
   };
 
-  const startSession = async (questionId: string | null, initialMessage?: string): Promise<void> => {
-    const key = questionId ?? 'free';
+  const startSession = async (
+    question: Question | null,
+    initialMessage?: string,
+    options: CreateSessionOptions = {},
+  ): Promise<void> => {
+    const key = question?.question_id ?? 'free';
     if (creating !== null) return;
     setCreating(key);
     setCreateError(null);
     try {
-      const session = await createTutorSession(questionId);
+      const session = await createTutorSession(
+        question?.question_id ?? null,
+        question ? sessionContextFor(question) : options,
+      );
+      // 交接后用户可能已经返回/刷新：别把已卸载的页面再导到一个新会话。
+      if (!alive.current) return;
       writeRecentSession({
         sessionId: session.session_id,
         policy: session.policy,
@@ -103,6 +118,10 @@ export default function TutorHomePage(): ReactElement {
       toast.success(`会话已创建（${hintLevelLabel(session.current_hint_level)} 起步）`);
       openSession(session.session_id, initialMessage);
     } catch (error) {
+      if (handoffRef.current) {
+        // 交接包留着，错误卡的「重试」可以直接重来，不丢上下文。
+        setHandoffFailed(true);
+      }
       if (error instanceof ApiError) {
         setCreateError(error);
         toast.error(error.displayMessage);
@@ -111,6 +130,39 @@ export default function TutorHomePage(): ReactElement {
       }
     } finally {
       setCreating(null);
+    }
+  };
+
+  // 课程页「从这里开始」跳过来时，state 里带一份交接包：直接开会话。
+  // 只消费一次——解析后立刻清掉 state，刷新或前进/后退都不会重复建会话。
+  const handoffUsed = useRef(false);
+  const handoffRef = useRef<ParsedHandoff | null>(null);
+  const [handoffFailed, setHandoffFailed] = useState(false);
+  useEffect(() => {
+    if (handoffUsed.current) return;
+    const parsed = parseSessionHandoff(location.state);
+    if (!parsed) return;
+    handoffUsed.current = true;
+    handoffRef.current = parsed;
+    navigate('/tutor', { replace: true, state: null });
+    void startSession(null, parsed.initialMessage, parsed.options);
+  }, [location.state, navigate, startSession]);
+
+  // 组件卸载后不再导航（异步创建可能在此之后才返回）。
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const retryCreate = (): void => {
+    setCreateError(null);
+    const handoff = handoffRef.current;
+    if (handoff) {
+      setHandoffFailed(false);
+      void startSession(null, handoff.initialMessage, handoff.options);
     }
   };
 
@@ -157,8 +209,14 @@ export default function TutorHomePage(): ReactElement {
           error={createError}
           title={createFailure.title}
           hint={createFailure.hint}
-          onRetry={createFailure.retryable ? () => setCreateError(null) : undefined}
+          onRetry={createFailure.retryable ? retryCreate : undefined}
         />
+      ) : null}
+
+      {handoffFailed && handoffRef.current ? (
+        <p className="muted">
+          这次是从课程节点进来的：重试仍会挂到同一个节点，不会退回到第一步。
+        </p>
       ) : null}
 
       <div className="tutor-home">
@@ -207,7 +265,7 @@ export default function TutorHomePage(): ReactElement {
                     type="button"
                     className="btn btn--primary btn--sm"
                     disabled={creating !== null}
-                    onClick={() => void startSession(question.question_id)}
+                    onClick={() => void startSession(question)}
                   >
                     {creating === question.question_id ? '创建中…' : '开始会话'}
                   </button>

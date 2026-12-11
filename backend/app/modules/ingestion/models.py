@@ -179,8 +179,18 @@ class KnowledgeChunk(Base, SpaceScopedMixin):
     title: Mapped[str | None] = mapped_column(String(512), nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: Frozen source version at parse time: ``f"{parse_generation}:{index_version}"``。
+    #: 解析时写入一次，后续 embedding 不得重算（A 线合并引入）。
+    source_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     source_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_bbox: Mapped[list[float] | None] = mapped_column(JSONB, nullable=True)
+    #: 定位精度：page / section / bbox / file / item。没有 bbox 就不得声称 bbox。
+    locator_precision: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="page",
+        server_default=text("'page'"),
+    )
     embedding: Mapped[list[float] | None] = mapped_column(JSONB, nullable=True)
     #: Provenance of ``embedding`` (007 migration). A vector without a model and
     #: dimension cannot be invalidated when the embedding model changes.

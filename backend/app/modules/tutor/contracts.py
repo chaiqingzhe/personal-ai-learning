@@ -100,8 +100,26 @@ class TutorSessionView:
     # N1: an E3 retest should exist but planning could not create it yet; the
     # next tutor interaction retries and clears this.
     retest_pending: bool = False
+    # B3 验收 3：选题原因 + 材料定位（自由提问 / 历史会话为空）。
+    selection_reason: str | None = None
+    material: dict[str, Any] | None = None
+    # B3 验收 1：从课程节点进来时挂上的知识节点 id。
+    node_id: UUID | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TurnRecordView:
+    """One persisted turn as read back by the client (B3 验收 4：恢复对话)."""
+
+    turn_id: UUID
+    turn_index: int
+    role: str
+    content: str
+    hint_level: str | None
+    degraded: bool
+    created_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +273,9 @@ class TutorService(ABC):
         ctx: RequestContext,
         *,
         question_id: UUID | None = None,
+        selection_reason: str | None = None,
+        material: dict[str, Any] | None = None,
+        node_id: UUID | None = None,
     ) -> TutorSessionView:
         """Open a session at hint level L0 (the mandatory starting point)."""
 
@@ -265,6 +286,16 @@ class TutorService(ABC):
         session_id: UUID,
     ) -> TutorSessionView:
         """Load one session that belongs to the caller's space and user."""
+
+    @abstractmethod
+    async def list_turns(
+        self,
+        ctx: RequestContext,
+        session_id: UUID,
+        *,
+        after_index: int | None = None,
+    ) -> list[TurnRecordView]:
+        """Read persisted turns so a refreshed page can restore the dialogue."""
 
     @abstractmethod
     async def respond(

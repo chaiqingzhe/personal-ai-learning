@@ -1563,7 +1563,9 @@ async def test_two_point_attempt_costs_no_extra_sql_per_point(
     # 写路径：事件 1 条 INSERT + 每个状态行最多 1 条 UPDATE（脏列集合不同时
     # SQLAlchemy 会拆成两条，属行数而非考点数的线性，不是逐考点回读）。
     assert len(two_point) <= len(one_point) + 1
-    assert len(two_point) <= 6
+    # A5 影子旁路固定追加 SAVEPOINT/RELEASE + 1 条 UPDATE + 1 条 INSERT；
+    # 这些是“每次作答”常量，不随考点数增长（上面的相对断言已守住）。
+    assert len(two_point) <= 10
 
     history = _count(
         two_point, "SELECT", "attempt_events", exclude=("client_attempt_id = ?",)

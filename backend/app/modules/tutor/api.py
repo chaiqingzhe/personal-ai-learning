@@ -49,8 +49,11 @@ from app.modules.tutor.schemas import (
     RubricRequest,
     RubricResponse,
     SessionCreateRequest,
+    SessionMaterial,
     SessionResponse,
     SolutionResponse,
+    TurnRecord,
+    TurnsResponse,
     TurnRequest,
     TurnResponse,
 )
@@ -284,6 +287,9 @@ def _session_response(view: TutorSessionView) -> SessionResponse:
         force_e3=view.force_e3,
         max_hint_level_used=view.max_hint_level_used,
         retest_pending=view.retest_pending,
+        selection_reason=view.selection_reason,
+        material=SessionMaterial.model_validate(view.material) if view.material else None,
+        node_id=view.node_id,
         created_at=view.created_at,
         updated_at=view.updated_at,
     )
@@ -326,9 +332,42 @@ async def create_session(
 ) -> SessionResponse:
     service = get_tutor_service(request)
     view = await service.create_session(
-        ctx, question_id=payload.question_id if payload else None
+        ctx,
+        question_id=payload.question_id if payload else None,
+        selection_reason=payload.selection_reason if payload else None,
+        material=(
+            payload.material.model_dump(mode="json")
+            if payload is not None and payload.material is not None
+            else None
+        ),
+        node_id=payload.node_id if payload else None,
     )
     return _session_response(view)
+
+
+@router.get("/sessions/{session_id}/turns", response_model=TurnsResponse)
+async def list_turns(
+    session_id: UUID,
+    request: Request,
+    after: int | None = Query(default=None, ge=0),
+    ctx: RequestContext = Depends(space_guard),
+) -> TurnsResponse:
+    """Persisted turns, oldest first — lets a refreshed page restore the chat."""
+    service = get_tutor_service(request)
+    records = await service.list_turns(ctx, session_id, after_index=after)
+    items = [
+        TurnRecord(
+            turn_id=record.turn_id,
+            turn_index=record.turn_index,
+            role=record.role,
+            content=record.content,
+            hint_level=record.hint_level,
+            degraded=record.degraded,
+            created_at=record.created_at,
+        )
+        for record in records
+    ]
+    return TurnsResponse(session_id=session_id, items=items, total=len(items))
 
 
 @router.get("/sessions/{session_id}", response_model=SessionResponse)

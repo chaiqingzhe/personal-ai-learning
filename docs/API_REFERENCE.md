@@ -254,7 +254,21 @@
 | GET / DELETE | `/curriculum/topics/{id}` | `S` | 详情 / 删除 |
 | POST | `/curriculum/topics/{id}/generate` | `S` | LLM 生成并校验大纲 |
 | POST | `/curriculum/topics/{id}/materialize` | `S` | 把大纲写入知识图谱 |
-| GET | `/curriculum/topics/{id}/path` | `S` | 从零学习顺序 |
+| GET | `/curriculum/topics/{id}/path` | `S` | 学习顺序（按**本人**掌握度给起点） |
+
+`path` 响应里除 `ordered_codes` / `nodes` / `total` 外还有三项，供前端决定「从哪一步开始」：
+
+| 字段 | 含义 |
+|---|---|
+| `nodes[].knowledge_point_id` | 该步对应的知识节点 id；`null` = 这门课还没写入图谱 |
+| `nodes[].mastered` | 服务端权威判定（`mastery_prob ≥ 0.35` 且独立样本 ≥ 2） |
+| `nodes[].mastery_level` / `mastery_prob` | 只用于展示，不参与判定 |
+| `start_code` | 第一个未掌握节点；`null` 仅当全部已掌握 |
+| `mastery_source` | `states`＝读到本人状态；`unmapped`＝未写入图谱；`unavailable`＝掌握度服务缺失，此时**不假装**全部未掌握，前端需提示 |
+
+### 12.1 从课程节点进入导师
+
+`POST /tutor/sessions` 可带 `node_id`（可选，须在当前空间可见，否则 404 `knowledge_node_not_found`）；响应与 `GET /tutor/sessions/{id}` 均回显 `node_id`。课程页把 `{selection_reason, material:{title,locator}, node_id, initial_message}` 通过路由 `state` 交给 `/tutor`，由 tutor 页唯一负责创建会话——`selection_reason` 走真实的「为什么不选别的节点」文案，不伪造薄弱点。
 
 ---
 

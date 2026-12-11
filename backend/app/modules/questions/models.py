@@ -21,6 +21,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     Float,
@@ -32,6 +33,8 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -122,7 +125,12 @@ class Question(Base, UtcTimestamps, SchemaVersionMixin):
     knowledge_point_ids: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list
     )
+    #: 人工/导入的预设难度；与外部标定回写的 ``statistical_difficulty`` 分离。
     difficulty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: 外部标定（IRT 等）回写的统计难度；契约默认 NULL，人工 ``difficulty`` 不受影响。
+    statistical_difficulty: Mapped[float | None] = mapped_column(
+        Float, nullable=True
+    )
     quality_grade: Mapped[str] = mapped_column(
         String(1), nullable=False, default="C"
     )
@@ -302,6 +310,49 @@ class QuestionProfile(Base):
     )
 
 
+class CalibrationParam(Base, CreatedAtOnly):
+    """外部标定结果台账（Wave 1 契约）：模型参数 + 质量指标快照。
+
+    本表只追加、不改既有内容：每条记录对应一次独立标定产出，按
+    ``object_type`` / ``object_id`` 定位标定对象（当前为 ``question``，
+    预留其它题型/知识点对象），``is_valid`` 表示该次标定结果可用，
+    ``is_active`` 表示是否为当前生效版本（历史行保留，便于回滚与审计）。
+
+    与 :attr:`Question.difficulty` 明确区分：后者是人工/导入的预设难度，
+    本表及 :attr:`Question.statistical_difficulty` 只承载统计标定结果，
+    回写不覆盖人工难度。本表刻意不加外键：``object_id`` 可指向不同
+    ``object_type``，且公共题库对象不保证在本模块可写范围内。
+    """
+
+    __tablename__ = "calibration_params"
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    object_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    object_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    model_name: Mapped[str] = mapped_column(String(32), nullable=False)
+    model_version: Mapped[str] = mapped_column(String(96), nullable=False)
+    params: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'")
+    )
+    sample_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    metrics: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'")
+    )
+    is_valid: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+
+    __table_args__ = (
+        Index("ix_calibration_params_object", "object_type", "object_id"),
+        Index("ix_calibration_params_model", "model_name", "model_version"),
+    )
+
+
 class UserQuestionSetItem(Base, UtcTimestamps):
     """Account-level personal set item (wrong / favorite / note).
 
@@ -420,6 +471,7 @@ __all__ = [
     "QUESTION_SOURCES",
     "QUESTION_STATUSES",
     "QUESTION_TYPES",
+    "CalibrationParam",
     "Question",
     "QuestionContribution",
     "QuestionProfile",

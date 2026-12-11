@@ -14,6 +14,7 @@ from app.kernel.errors import Conflict, NotFound, ValidationFailed
 from app.modules.curriculum.schemas import Outline, TopicCreateRequest
 from app.modules.curriculum.service import CurriculumService
 from app.modules.curriculum.validation import OutlineInvalid, validate_outline
+from app.modules.identity.contracts import IdentityService, SpaceInfo
 from app.modules.knowledge.contracts import KnowledgeGraphWriter
 
 
@@ -291,3 +292,83 @@ async def test_delete_topic_before_materialize_skips_cleanup(db):
     topic_id = await make_topic(svc, context)
     await svc.delete_topic(context, topic_id)
     assert writer.deleted == []
+
+# ------------------------------------------------- B3 验收 1：学段必须来自空间
+class StubIdentity:
+    """只实现 ``get_space`` 的 identity 契约替身。"""
+
+    def __init__(self, stage_tag: str):
+        self.stage_tag = stage_tag
+        self.calls = 0
+
+    async def get_space(self, ctx, space_id):
+        self.calls += 1
+        return SpaceInfo(
+            space_id=space_id,
+            name="测试空间",
+            stage_tag=self.stage_tag,
+            kind="learning",
+            owner_user_id=ctx.user_id,
+        )
+
+
+def registry_with_identity(identity):
+    from app.kernel.context import ServiceRegistry
+
+    registry = ServiceRegistry()
+    registry.register(IdentityService, _as_identity(identity))
+    return registry
+
+
+def _as_identity(stub):
+    """``register`` 会做 ``isinstance`` 校验，所以用真实 ABC 子类包一层。"""
+
+    class _Adapter(IdentityService):
+        @property
+        def calls(self):
+            return stub.calls
+
+        async def get_space(self, ctx, space_id):
+            return await stub.get_space(ctx, space_id)
+
+        async def get_user(self, ctx, user_id):
+            raise AssertionError("未预期的 get_user")
+
+        async def get_membership(self, ctx, space_id, user_id):
+            raise AssertionError("未预期的 get_membership")
+
+        async def ensure_member(self, ctx, space_id=None, *, roles=()):
+            raise AssertionError("未预期的 ensure_member")
+
+        def __getattr__(self, name):
+            raise AssertionError(f"未预期的 IdentityService 调用：{name}")
+
+    return _Adapter()
+
+
+async def test_create_topic_rejects_stage_that_differs_from_space(db):
+    """空间是初中，就不能创建「大学」课程——前端写死 college 的老问题。"""
+    identity = StubIdentity("middle")
+    svc = CurriculumService(db, services=registry_with_identity(identity))
+    with pytest.raises(ValidationFailed) as error:
+        await svc.create_topic(
+            ctx(),
+            TopicCreateRequest(title="傅里叶变换", stage_tag="college", subject="math"),
+        )
+    assert error.value.code == "stage_mismatch"
+    assert error.value.details == {
+        "space_stage_tag": "middle",
+        "requested_stage_tag": "college",
+    }
+
+
+async def test_create_topic_accepts_the_space_stage(db):
+    identity = StubIdentity("middle")
+    svc = CurriculumService(db, services=registry_with_identity(identity))
+    topic = await svc.create_topic(
+        ctx(),
+        TopicCreateRequest(title="一元一次方程", stage_tag="middle", subject="math"),
+    )
+    assert topic.stage_tag == "middle"
+    assert topic.subject == "math"
+    assert identity.calls == 1

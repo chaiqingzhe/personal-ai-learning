@@ -148,6 +148,10 @@ load_env() {
     done < "$file"
 }
 
+# 先加载 .env：备份脚本要用 APP_DATABASE_URL 指向真实生产库，
+# 否则会回退到默认的 dev.db，备份出一个空库却以为成功（D1-b）。
+load_env
+
 # ---- 1. 备份 ----------------------------------------------------------------
 step "1/4 备份（DB / 代码 / 前端 / units）"
 run mkdir -p "$BACKUPS_DIR"
@@ -203,7 +207,6 @@ log "备份完成：$BACKUPS_DIR/learning-*.db、$DB_BAK、$APP_ROOT/backend.bak
 
 # ---- 2. 迁移 ----------------------------------------------------------------
 step "2/4 数据库迁移"
-load_env
 if [ -n "${APP_DATABASE_URL:-}" ]; then
     log "APP_DATABASE_URL 已设置（值隐藏）"
 else

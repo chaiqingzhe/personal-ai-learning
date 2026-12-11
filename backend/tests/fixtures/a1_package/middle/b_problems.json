@@ -1,0 +1,93 @@
+{
+  "items": [
+    {
+      "idempotency_key": "cjeval:math:demo:3",
+      "scope": "public",
+      "stage_tag": "middle",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "缺少答案的题：3+3 等于多少？",
+      "options": [
+        {"key": "A", "text": "6"},
+        {"key": "B", "text": "7"}
+      ],
+      "solution_steps": [],
+      "knowledge_point_ids": [],
+      "status": "pending",
+      "source": "import",
+      "source_ref": {"dataset": "CJEval", "grade": "七年级", "edition": "人教版"}
+    },
+    {
+      "idempotency_key": "cjeval:math:demo:4",
+      "scope": "public",
+      "stage_tag": "middle",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "答案不在选项中的题：4+4 等于多少？",
+      "options": [
+        {"key": "A", "text": "8"},
+        {"key": "B", "text": "9"}
+      ],
+      "answer": {"value": "D"},
+      "solution_steps": [],
+      "knowledge_point_ids": [],
+      "status": "pending",
+      "source": "import",
+      "source_ref": {"dataset": "CJEval", "grade": "七年级", "edition": "人教版"}
+    },
+    {
+      "idempotency_key": "unverified:math:demo:1",
+      "scope": "public",
+      "stage_tag": "middle",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "来源未核的题：5+5 等于多少？",
+      "options": [
+        {"key": "A", "text": "10"},
+        {"key": "B", "text": "11"}
+      ],
+      "answer": {"value": "A"},
+      "solution_steps": [],
+      "knowledge_point_ids": [],
+      "status": "pending",
+      "source": "import",
+      "source_ref": {"dataset": "Unverified", "grade": "七年级", "edition": "人教版"}
+    },
+    {
+      "idempotency_key": "cjeval:math:demo:6",
+      "scope": "public",
+      "stage_tag": "middle",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "如需勘误请联系 13800138000 获取答案：6+6 等于多少？",
+      "options": [
+        {"key": "A", "text": "12"},
+        {"key": "B", "text": "13"}
+      ],
+      "answer": {"value": "A"},
+      "solution_steps": [],
+      "knowledge_point_ids": [],
+      "status": "pending",
+      "source": "import",
+      "source_ref": {"dataset": "CJEval", "grade": "七年级", "edition": "人教版"}
+    },
+    {
+      "idempotency_key": "norights:math:demo:1",
+      "scope": "public",
+      "stage_tag": "middle",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "缺少 rights_scope 的题：7+7 等于多少？",
+      "options": [
+        {"key": "A", "text": "14"},
+        {"key": "B", "text": "15"}
+      ],
+      "answer": {"value": "A"},
+      "solution_steps": [],
+      "knowledge_point_ids": [],
+      "status": "pending",
+      "source": "import",
+      "source_ref": {"dataset": "NoRights", "grade": "七年级", "edition": "人教版"}
+    }
+  ]
+}

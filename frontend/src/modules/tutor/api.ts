@@ -12,6 +12,14 @@ const TUTOR_PATH = '/tutor';
 /** 提示阶梯等级。L0 是强制起点，L4 只在 space 配置 ``max_hint_level>=4`` 时可用。 */
 export type TutorHintLevel = 'L0' | 'L1' | 'L2' | 'L3' | 'L4';
 
+/** ``SessionMaterial``：材料定位（后端 ``schemas.SessionMaterial``）。 */
+export interface SessionMaterial {
+  title: string;
+  locator?: string | null;
+  resource_id?: string | null;
+  href?: string | null;
+}
+
 /** ``SessionResponse`` */
 export interface TutorSession {
   session_id: string;
@@ -33,6 +41,12 @@ export interface TutorSession {
   max_hint_level_used: string;
   /** E3 复测任务还没建成（planning 不可用），下个回合会重试。N1 */
   retest_pending: boolean;
+  /** 为什么开这次会话（课程节点 / 薄弱点 / 题库自选）。自由提问为 null。 */
+  selection_reason: string | null;
+  /** 材料定位：这是哪份材料、在哪一处。旧会话与自由提问为 null。 */
+  material: SessionMaterial | null;
+  /** 会话挂载的知识节点（从课程节点进来时才有）。 */
+  node_id: string | null;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -119,17 +133,64 @@ export function listTutorQuestions(limit = 20): Promise<QuestionList> {
   return api.get<QuestionList>('/questions/', { query: { limit, offset: 0 } });
 }
 
+/** ``POST /tutor/sessions`` 的可选背景：为什么开这次会话、材料在哪、挂在哪个节点。 */
+export interface CreateSessionOptions {
+  selectionReason?: string | null;
+  material?: SessionMaterial | null;
+  /** 从课程节点进来时带上，后端校验节点在该空间可见。 */
+  nodeId?: string | null;
+}
+
 /**
  * ``POST /tutor/sessions``——``question_id`` 为空 = 自由提问（不绑题目）。
  * 后端对它做可见性校验，不存在时返回 ``question_not_found``。
  */
-export function createTutorSession(questionId: string | null = null): Promise<TutorSession> {
-  return api.post<TutorSession>(`${TUTOR_PATH}/sessions`, { question_id: questionId });
+export function createTutorSession(
+  questionId: string | null = null,
+  options: CreateSessionOptions = {},
+): Promise<TutorSession> {
+  const body: Record<string, unknown> = { question_id: questionId };
+  const reason = options.selectionReason?.trim();
+  if (reason) body.selection_reason = reason;
+  if (options.material) body.material = options.material;
+  const nodeId = options.nodeId?.trim();
+  if (nodeId) body.node_id = nodeId;
+  return api.post<TutorSession>(`${TUTOR_PATH}/sessions`, body);
 }
 
 /** ``GET /tutor/sessions/{id}`` */
 export function getTutorSession(sessionId: string): Promise<TutorSession> {
   return api.get<TutorSession>(`${TUTOR_PATH}/sessions/${encodeURIComponent(sessionId)}`);
+}
+
+/** ``TurnRecord``：一个已落库的回合（刷新后恢复对话用）。 */
+export interface TutorTurnRecord {
+  turn_id: string;
+  turn_index: number;
+  role: string;
+  content: string;
+  hint_level: string | null;
+  degraded: boolean;
+  created_at: string | null;
+}
+
+/** ``TurnsResponse`` */
+export interface TutorTurns {
+  session_id: string;
+  items: TutorTurnRecord[];
+  total: number;
+}
+
+/**
+ * ``GET /tutor/sessions/{id}/turns``——按 ``turn_index`` 升序返回已落库回合。
+ *
+ * ``after`` 只取比它新的尾巴；刷新恢复时传 ``null`` 拉全量。
+ * 后端按 space + user 双重过滤：别人的会话一律 404。
+ */
+export function listTutorTurns(sessionId: string, after?: number | null): Promise<TutorTurns> {
+  return api.get<TutorTurns>(`${TUTOR_PATH}/sessions/${encodeURIComponent(sessionId)}/turns`, {
+    query: after === null || after === undefined ? undefined : { after },
+  });
 }
 
 /** ``POST /tutor/sessions/{id}/turn`` */

@@ -229,6 +229,16 @@
       "notes": "devDependencies；版本取自 frontend/pnpm-lock.yaml。"
     },
     {
+      "name": "vitest",
+      "version": "2.1.9",
+      "license": "MIT",
+      "source": "frontend/package.json",
+      "scope": "frontend",
+      "status": "已登记（原文待归档）",
+      "archive": "TODO：frontend/node_modules/.pnpm/vitest@2.1.9/node_modules/vitest/LICENSE.md（已存在，未归档）",
+      "notes": "devDependencies；版本取自 frontend/pnpm-lock.yaml；本地 LICENSE.md 与 package.json 均标 MIT。"
+    },
+    {
       "name": "pybkt",
       "version": ">=1.5,<2（uv.lock 未收录）",
       "license": "MIT",

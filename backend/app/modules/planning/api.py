@@ -676,6 +676,9 @@ async def selection_next(
                     ),
                     stage_tag=getattr(info, "stage_tag", None),
                     quality_grade=getattr(info, "quality_grade", None),
+                    statistical_difficulty=getattr(
+                        info, "statistical_difficulty", None
+                    ),
                     metadata={
                         "question_type": getattr(info, "question_type", None),
                         "version": getattr(info, "version", None),

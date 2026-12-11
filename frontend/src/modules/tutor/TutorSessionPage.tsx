@@ -15,6 +15,7 @@ import {
   declineTutorHint,
   getTutorProgress,
   getTutorSession,
+  listTutorTurns,
   pauseTutorSession,
   sendTutorTurn,
   submitTutorRubric,
@@ -28,6 +29,7 @@ import type {
   TutorSolution,
   TutorTurn,
 } from './api';
+import { prependRestored, turnToEntry } from './restore';
 import {
   describeTutorError,
   evidenceLabel,
@@ -75,6 +77,8 @@ interface ChatEntry {
   state?: 'pending' | 'sent' | 'failed';
   /** 例如「接受提示 · L2」，仅用于系统驱动的导师消息。 */
   label?: string;
+  /** 从后端读回来的历史回合（刷新恢复）；这类消息没有当次的进度判定。 */
+  restored?: boolean;
 }
 
 interface Offer {
@@ -106,6 +110,15 @@ function tutorEntry(turn: TutorTurn, label?: string): ChatEntry {
     meta: turnMetaOf(turn),
     ...(label ? { label } : {}),
   };
+}
+
+/**
+ * 已落库回合 → 聊天气泡（B3 验收 4）。
+ *
+ * 映射本身在 ``restore.ts``（纯函数、有单测）；这里只保留页面级的调用点。
+ */
+function restoredEntry(turn: Parameters<typeof turnToEntry>[0]): ChatEntry {
+  return turnToEntry(turn);
 }
 
 // ------------------------------------------------------------------ 页面入口
@@ -170,6 +183,16 @@ function SessionRunner({ sessionId }: { sessionId: string }): ReactElement {
   const [messages, setMessages] = useState<ChatEntry[]>([]);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [progressVersion, setProgressVersion] = useState(0);
+  // B3 验收 4：刷新/重新登录后把已落库的回合读回来（会话态本身不含对话）。
+  const turnsState = useAsyncData(() => listTutorTurns(sessionId), [sessionId, currentSpaceId], {
+    enabled: session !== null,
+  });
+  useEffect(() => {
+    const records = turnsState.data?.items;
+    if (!records || records.length === 0) return;
+    // 历史在前、本地已发出的回合保留在后；按 id 去重（见 restore.ts）。
+    setMessages((previous) => prependRestored(previous, records.map(restoredEntry)));
+  }, [turnsState.data]);
   const progressState = useAsyncData(
     () => getTutorProgress(sessionId),
     [sessionId, currentSpaceId, progressVersion],
@@ -604,6 +627,36 @@ function SessionRunner({ sessionId }: { sessionId: string }): ReactElement {
         </div>
       ) : null}
 
+      {session.selection_reason || session.material ? (
+        <section className="card">
+          <div className="card__header">
+            <h2 className="card__title">这道题的来历</h2>
+            <span className="muted">会话创建时记录，不随后续回合变化</span>
+          </div>
+          <dl className="tutor-facts">
+            {session.selection_reason ? (
+              <div>
+                <dt>选题原因</dt>
+                <dd>{session.selection_reason}</dd>
+              </div>
+            ) : null}
+            {session.material ? (
+              <div>
+                <dt>材料定位</dt>
+                <dd>
+                  {session.material.title}
+                  {session.material.locator ? (
+                    <span className="muted"> · {session.material.locator}</span>
+                  ) : (
+                    <span className="muted"> · 未标注具体位置</span>
+                  )}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+        </section>
+      ) : null}
+
       <section className="card tutor-levels">
         <div className="card__header">
           <h2 className="card__title">提示等级</h2>
@@ -655,7 +708,7 @@ function SessionRunner({ sessionId }: { sessionId: string }): ReactElement {
             <div className="card__header tutor-thread__head">
               <h2 className="card__title">对话</h2>
               <span className="muted">
-                消息仅保存在本页内存 · 后端暂无回合历史查询接口，刷新后清空
+                消息仅保存在本页内存 · 刷新后从后端恢复已保存的回合
               </span>
             </div>
             <div className="tutor-thread" ref={threadRef}>
@@ -995,6 +1048,11 @@ function MessageList({ messages }: { messages: readonly ChatEntry[] }): ReactEle
               <span className="badge badge--outline badge--sm">{item.label}</span>
             ) : null}
             <span className="tutor-msg__time">{formatClock(item.at)}</span>
+            {item.restored ? (
+              <span className="badge badge--outline badge--sm" title="从后端读回的历史回合">
+                已恢复
+              </span>
+            ) : null}
             {item.state === 'pending' ? <span className="muted">发送中…</span> : null}
             {item.state === 'failed' ? (
               <span className="badge badge--amber badge--sm">发送失败</span>

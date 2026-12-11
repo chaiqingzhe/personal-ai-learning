@@ -226,26 +226,39 @@ def test_replace_override_accepts_non_dict_and_does_not_merge() -> None:
     assert section["interval_scale"] == 0.8  # 先前覆盖被整体替换，回到默认值
 
 
+# prod 的 JWT 密钥校验（S1）要求强密钥；这里提供一个满足要求的测试专用值，
+# 让下面几个用例聚焦各自的 CORS 断言，而不是被密钥校验抢先挡住。
+_PROD_JWT_SECRET = "test-only-prod-jwt-secret-0123456789abcdef"
+
+
 def test_prod_rejects_wildcard_cors_origin() -> None:
     """fail-closed：生产环境把通配 CORS 当成启动错误，而不是静默放宽。"""
 
     with pytest.raises(ValueError, match="CORS 通配"):
-        Settings(env="prod", cors_origins=["*"])
+        Settings(env="prod", jwt_secret=_PROD_JWT_SECRET, cors_origins=["*"])
 
 
 def test_prod_rejects_wildcard_cors_origin_even_mixed_with_real_origins() -> None:
     with pytest.raises(ValueError, match="CORS 通配"):
         Settings(
             env="prod",
+            jwt_secret=_PROD_JWT_SECRET,
             cors_origins=["https://app.example.com", "*"],
         )
 
 
 def test_prod_accepts_explicit_cors_origins_and_empty_list() -> None:
-    explicit = Settings(env="prod", cors_origins=["https://app.example.com"])
+    explicit = Settings(
+        env="prod",
+        jwt_secret=_PROD_JWT_SECRET,
+        cors_origins=["https://app.example.com"],
+    )
     assert explicit.cors_origins == ["https://app.example.com"]
     # 同源部署：留空即不启用 CORS。
-    assert Settings(env="prod", cors_origins=[]).cors_origins == []
+    assert (
+        Settings(env="prod", jwt_secret=_PROD_JWT_SECRET, cors_origins=[]).cors_origins
+        == []
+    )
 
 
 def test_non_prod_still_allows_wildcard_cors_origin() -> None:

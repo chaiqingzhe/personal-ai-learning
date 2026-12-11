@@ -48,13 +48,26 @@ export interface PathNode {
   name: string;
   difficulty: number;
   depth: number;
+  /** 该节点在知识图谱里的 id；null = 这门课还没写入图谱。 */
+  knowledge_point_id: string | null;
+  /** 读时派生的掌握度，仅用于展示。 */
+  mastery_level: string | null;
+  mastery_prob: number | null;
+  /** 服务端权威判定，前端不重算。 */
+  mastered: boolean;
 }
+
+/** 掌握度来源：states=读到本人状态；unmapped=未写入图谱；unavailable=服务缺失。 */
+export type MasterySource = 'states' | 'unmapped' | 'unavailable';
 
 export interface StudyPath {
   topic_id: string;
   ordered_codes: string[];
   nodes: PathNode[];
   total: number;
+  /** 本轮应从哪个节点开始；null 仅当全部已掌握。 */
+  start_code: string | null;
+  mastery_source: MasterySource;
 }
 
 export interface CreateTopicPayload {

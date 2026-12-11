@@ -29,3 +29,10 @@ export function me(options: { skipAuthRefresh?: boolean } = {}): Promise<MeRespo
 export function switchSpace(spaceId: string): Promise<TokenPair> {
   return api.post<TokenPair>(`${BASE}/switch-space`, { space_id: spaceId });
 }
+
+/** 邀请接受端点在 /identity 下（不是 /identity/auth），需要登录态 + 邮箱匹配。 */
+export function acceptInvitation(
+  token: string,
+): Promise<{ space_id: string; role: string; status: string }> {
+  return api.post('/identity/invitations/accept', { token });
+}

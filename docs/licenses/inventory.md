@@ -17,9 +17,9 @@
 | 范围 | 数量 | 门禁口径 |
 | --- | --- | --- |
 | 后端 | 16 | 默认检查 |
-| 前端 | 8 | 默认检查 |
+| 前端 | 9 | 默认检查 |
 | 可选离线/评估 | 8 | 仅 `--include-optional` |
-| 合计 | 32 | — |
+| 合计 | 33 | — |
 
 ## 后端（backend/pyproject.toml）
 
@@ -54,6 +54,7 @@
 | `react-router-dom` | 6.30.6 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/react-router-dom/LICENSE.md（已存在，未归档） |
 | `typescript` | 5.7.2 | Apache-2.0 | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/typescript/LICENSE.txt（已存在，未归档） |
 | `vite` | 6.4.6 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/vite/LICENSE.md（已存在，未归档） |
+| `vitest` | 2.1.9 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/.pnpm/vitest@2.1.9/node_modules/vitest/LICENSE.md（已存在，未归档） |
 
 ## 可选离线/评估依赖（requirements-eval.txt / requirements-offline.txt）
 

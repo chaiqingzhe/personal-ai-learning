@@ -1,0 +1,58 @@
+{
+  "items": [
+    {
+      "idempotency_key": "cjeval:math:demo:1",
+      "scope": "public",
+      "stage_tag": "middle",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "1+1 等于多少？",
+      "options": [
+        {"key": "A", "text": "2"},
+        {"key": "B", "text": "3"}
+      ],
+      "answer": {"value": "A"},
+      "solution_steps": [
+        {"step": 1, "text": "两个 1 相加得 2。"}
+      ],
+      "difficulty": 0.2,
+      "knowledge_point_ids": [],
+      "status": "pending",
+      "source": "import",
+      "source_ref": {
+        "dataset": "CJEval",
+        "source_type": "real_exam",
+        "grade": "七年级",
+        "edition": "人教版",
+        "chapter": "有理数",
+        "license": "public benchmark"
+      }
+    },
+    {
+      "idempotency_key": "cjeval:math:demo:2",
+      "scope": "public",
+      "stage_tag": "middle",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "2+2 等于多少？",
+      "options": [
+        {"key": "A", "text": "4"},
+        {"key": "B", "text": "5"}
+      ],
+      "answer": {"value": "A"},
+      "solution_steps": [],
+      "difficulty": 0.3,
+      "knowledge_point_ids": ["11111111-1111-1111-1111-111111111111"],
+      "status": "pending",
+      "source": "import",
+      "source_ref": {
+        "dataset": "CJEval",
+        "source_type": "real_exam",
+        "grade": "七年级",
+        "edition": "人教版",
+        "chapter": "有理数",
+        "license": "public benchmark"
+      }
+    }
+  ]
+}

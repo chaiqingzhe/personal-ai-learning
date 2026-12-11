@@ -3104,3 +3104,155 @@ def test_level_index_and_policy_values() -> None:
     assert level_index("garbage") == 0
     assert Policy.ADAPTIVE_L0L3.value == "adaptive_L0L3"
     assert SolutionView.AFTER_ATTEMPT.value == "after_attempt"
+# ============================================== B3: 选题原因 / 材料定位 / 对话恢复
+class TestTutorSelectionAndTurns:
+    """B3 验收 3、4：会话要能自证选题原因与材料位置，刷新后能读回对话。"""
+
+    def test_session_carries_selection_reason_and_material(self, client) -> None:
+        headers = api_headers()
+        created = client.post(
+            "/api/v1/tutor/sessions",
+            json={
+                "selection_reason": "来自课程节点「一元一次方程」：上次卡在去分母",
+                "material": {
+                    "title": "人教版七上 · 3.1 从算式到方程",
+                    "locator": "P82 例 1",
+                },
+            },
+            headers=headers,
+        )
+        assert created.status_code == 200, created.text
+        body = created.json()
+        assert body["selection_reason"].startswith("来自课程节点")
+        assert body["material"]["title"].startswith("人教版七上")
+        assert body["material"]["locator"] == "P82 例 1"
+
+        fetched = client.get(
+            f"/api/v1/tutor/sessions/{body['session_id']}", headers=headers
+        )
+        assert fetched.status_code == 200, fetched.text
+        assert fetched.json()["selection_reason"] == body["selection_reason"]
+        assert fetched.json()["material"]["locator"] == "P82 例 1"
+
+    def test_free_session_has_no_selection_context(self, client) -> None:
+        headers = api_headers()
+        free = client.post("/api/v1/tutor/sessions", json={}, headers=headers).json()
+        assert free["selection_reason"] is None
+        assert free["material"] is None
+        assert free["node_id"] is None
+
+        # 全空白不算理由，落库为 None，前端不会显示一个空气泡。
+        blank = client.post(
+            "/api/v1/tutor/sessions",
+            json={"selection_reason": "   "},
+            headers=headers,
+        ).json()
+        assert blank["selection_reason"] is None
+
+    def test_session_carries_knowledge_node_id(self, client) -> None:
+        """B3 验收 1：从课程节点进来时，会话真的挂在那个节点上。"""
+
+        headers = api_headers()
+        created = client.post(
+            "/api/v1/tutor/sessions",
+            json={
+                "node_id": str(self._create_node(client, headers)),
+                "selection_reason": "按学习路径学「一元一次方程」（第 1 步）",
+            },
+            headers=headers,
+        )
+        assert created.status_code == 200, created.text
+        node_id = created.json()["node_id"]
+        assert node_id == str(self._node_id)
+        fetched = client.get(
+            f"/api/v1/tutor/sessions/{created.json()['session_id']}", headers=headers
+        )
+        assert fetched.json()["node_id"] == node_id
+
+    def test_unknown_knowledge_node_is_rejected(self, client) -> None:
+        headers = api_headers()
+        created = client.post(
+            "/api/v1/tutor/sessions",
+            json={"node_id": str(uuid4())},
+            headers=headers,
+        )
+        assert created.status_code == 404, created.text
+        assert created.json()["error"]["code"] == "knowledge_node_not_found"
+
+    def _create_node(self, client, headers) -> UUID:
+        response = client.post(
+            "/api/v1/knowledge/nodes",
+            json={
+                "stage_tag": "middle",
+                "subject": "math",
+                "code": f"b3-{uuid4().hex[:8]}",
+                "name": "一元一次方程",
+            },
+            headers=headers,
+        )
+        assert response.status_code == 201, response.text
+        self._node_id = UUID(response.json()["id"])
+        return self._node_id
+
+    def test_turns_endpoint_restores_dialogue_in_order(self, client) -> None:
+        headers = api_headers()
+        session = client.post("/api/v1/tutor/sessions", headers=headers).json()
+        sid = session["session_id"]
+        for message in ("我先试着做", "还是不对"):
+            reply = client.post(
+                f"/api/v1/tutor/sessions/{sid}/turn",
+                json={"message": message, "error_type": "concept_error"},
+                headers=headers,
+            )
+            assert reply.status_code == 200, reply.text
+
+        turns = client.get(f"/api/v1/tutor/sessions/{sid}/turns", headers=headers)
+        assert turns.status_code == 200, turns.text
+        payload = turns.json()
+        assert payload["session_id"] == sid
+        assert payload["total"] == len(payload["items"])
+        assert payload["total"] >= 4, payload
+        roles = [item["role"] for item in payload["items"]]
+        assert roles[0] == "user"
+        assert "assistant" in roles
+        indexes = [item["turn_index"] for item in payload["items"]]
+        assert indexes == sorted(indexes)
+        assert any("我先试着做" in item["content"] for item in payload["items"])
+
+        # after：只回比它新的回合
+        first_index = payload["items"][0]["turn_index"]
+        tail = client.get(
+            f"/api/v1/tutor/sessions/{sid}/turns?after={first_index}",
+            headers=headers,
+        )
+        assert tail.status_code == 200, tail.text
+        assert len(tail.json()["items"]) == payload["total"] - 1
+
+        last_index = payload["items"][-1]["turn_index"]
+        empty = client.get(
+            f"/api/v1/tutor/sessions/{sid}/turns?after={last_index}",
+            headers=headers,
+        )
+        assert empty.json()["items"] == []
+
+    def test_turns_are_scoped_to_the_learner(self, client) -> None:
+        owner = api_headers()
+        sid = client.post("/api/v1/tutor/sessions", headers=owner).json()["session_id"]
+
+        # 同空间、另一个用户：拿不到别人的对话
+        other_user = api_headers(
+            space_id=UUID(owner["X-Space-Id"]), user_id=uuid4()
+        )
+        assert (
+            client.get(f"/api/v1/tutor/sessions/{sid}/turns", headers=other_user).status_code
+            == 404
+        )
+
+        # 同用户、另一个空间：也拿不到
+        other_space = api_headers(
+            space_id=uuid4(), user_id=UUID(owner["X-User-Id"])
+        )
+        assert (
+            client.get(f"/api/v1/tutor/sessions/{sid}/turns", headers=other_space).status_code
+            == 404
+        )

@@ -44,6 +44,15 @@ RELATION_TYPES: tuple[str, ...] = ("prerequisite", "unknown")
 # prerequisites; ``remove`` hides it; ``reorder`` only changes presentation order.
 OVERRIDE_TYPES: tuple[str, ...] = ("add", "remove", "reorder")
 
+# Node ownership. ``public`` rows are the shared objective graph (visible in
+# every space); ``course`` rows are materialised from one curriculum topic and
+# are visible only inside ``space_id``. Two courses may use the same ``code``
+# without overwriting each other.
+NODE_SCOPES: tuple[str, ...] = ("public", "course")
+
+# Question ↔ node link review states (A2: explicit textbook-node → question map).
+REVIEW_STATUSES: tuple[str, ...] = ("pending", "approved", "rejected")
+
 # Five capability layers (3.4 / 432-438).
 CAPABILITY_LAYERS: tuple[str, ...] = (
     "knowledge",
@@ -58,27 +67,62 @@ _OVERRIDE_CHECK = "override_type IN ('add', 'remove', 'reorder')"
 _LAYER_CHECK = (
     "layer IN ('knowledge', 'skill', 'generic_cognitive', 'subject', 'composite')"
 )
+_SCOPE_CHECK = "scope IN ('public', 'course')"
+_REVIEW_CHECK = "review_status IN ('pending', 'approved', 'rejected')"
 
 
 class KnowledgeNode(Base, TimestampMixin, SchemaVersionMixin):
-    """One public knowledge point (concept / theorem / formula / skill / ...)."""
+    """One knowledge point: either a public concept or one course's node.
+
+    Identity depends on ``scope``:
+
+    * ``public`` — ``(stage_tag, code, graph_version)`` is the natural key, so
+      re-importing one graph version stays idempotent and older versions remain
+      readable (both enforced by the partial unique index below).
+    * ``course`` — ``(space_id, topic_id, code)`` is the natural key: two
+      curriculum topics may use the same ``code`` and never overwrite each
+      other; deleting one topic's rows leaves the other topic's rows intact.
+
+    ``space_id`` is NULL for public rows (legacy behaviour: globally visible)
+    and set for course rows. The partial unique indexes are the database-level
+    guarantee; ``writer.py`` repeats the same keys in its lookup.
+    """
 
     __tablename__ = "knowledge_nodes"
-    # ``graph_version`` is part of the natural key: importing a new graph
+    # ``graph_version`` is part of the public natural key: importing a new graph
     # version keeps the previous rows (history) instead of overwriting them, so
     # nodes and edges of one version can never drift apart. Rows without a
     # version (manual CRUD / NULL) are de-duplicated by the application layer;
     # SQL unique constraints treat NULLs as distinct on SQLite and PostgreSQL.
     __table_args__ = (
-        UniqueConstraint(
+        CheckConstraint(_SCOPE_CHECK, name="scope_valid"),
+        # Public identity: same as the pre-migration unique constraint, but only
+        # for public rows so course rows do not collide with imported concepts.
+        Index(
+            "uq_knowledge_nodes_public_identity",
             "stage_tag",
             "code",
             "graph_version",
-            name="uq_knowledge_nodes_stage_code_version",
+            unique=True,
+            sqlite_where=text("scope = 'public'"),
+            postgresql_where=text("scope = 'public'"),
+        ),
+        # Course identity: one row per (space, topic, code). Regenerating the
+        # same topic updates its rows; another topic keeps its own rows.
+        Index(
+            "uq_knowledge_nodes_course_identity",
+            "space_id",
+            "topic_id",
+            "code",
+            unique=True,
+            sqlite_where=text("scope = 'course'"),
+            postgresql_where=text("scope = 'course'"),
         ),
         Index("ix_knowledge_nodes_stage_subject", "stage_tag", "subject"),
         Index("ix_knowledge_nodes_stage_version", "stage_tag", "graph_version"),
         Index("ix_knowledge_nodes_code", "code"),
+        Index("ix_knowledge_nodes_scope_space", "scope", "space_id"),
+        Index("ix_knowledge_nodes_topic", "topic_id"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -91,6 +135,16 @@ class KnowledgeNode(Base, TimestampMixin, SchemaVersionMixin):
     code: Mapped[str] = mapped_column(String(160), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
+    # ``public`` (shared graph) or ``course`` (one curriculum topic). Legacy
+    # rows default to ``public`` with ``space_id``/``topic_id`` NULL.
+    scope: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="public",
+        server_default=text("'public'"),
+    )
+    space_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    topic_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     parent_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("knowledge_nodes.id", ondelete="SET NULL"),
@@ -320,6 +374,56 @@ class KnowledgeChunkLink(Base, TimestampMixin):
     )
 
 
+class KnowledgeNodeQuestion(Base, TimestampMixin):
+    """Explicit textbook-node → question mapping (A2).
+
+    Only the question **UUID** is stored: the ``questions`` table belongs to the
+    ``questions`` module and is never imported or duplicated here. The row also
+    carries the source locator (chapter/page/item reference) and a review state
+    so an imported mapping can be reported as ``pending`` before an editor
+    approves it. ``UNIQUE(node_id, question_id)`` makes re-posting the same
+    mapping idempotent.
+
+    ``space_id`` is NULL for a mapping on a public node and set for a course
+    node; queries always filter it so one space cannot read another space's
+    course mapping.
+    """
+
+    __tablename__ = "knowledge_node_questions"
+    __table_args__ = (
+        UniqueConstraint(
+            "node_id", "question_id", name="uq_knowledge_node_questions_pair"
+        ),
+        CheckConstraint(_REVIEW_CHECK, name="review_status_valid"),
+        Index("ix_knowledge_node_questions_question", "question_id"),
+        Index(
+            "ix_knowledge_node_questions_space_node", "space_id", "node_id"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
+    node_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("knowledge_nodes.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    question_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    space_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    source_ref: Mapped[str | None] = mapped_column(String(200))
+    #: Human-readable locator inside the source (e.g. ``p.12#3`` / ``ch.3-A2``).
+    locator: Mapped[str | None] = mapped_column(String(512))
+    review_status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="pending",
+        server_default=text("'pending'"),
+    )
+
+
 KNOWLEDGE_TABLES: tuple[str, ...] = (
     KnowledgeNode.__tablename__,
     KnowledgeEdge.__tablename__,
@@ -327,17 +431,21 @@ KNOWLEDGE_TABLES: tuple[str, ...] = (
     CapabilityDimension.__tablename__,
     QuestionCapabilityLink.__tablename__,
     KnowledgeChunkLink.__tablename__,
+    KnowledgeNodeQuestion.__tablename__,
 )
 
 __all__ = [
     "CAPABILITY_LAYERS",
     "KNOWLEDGE_TABLES",
+    "NODE_SCOPES",
     "OVERRIDE_TYPES",
     "RELATION_TYPES",
+    "REVIEW_STATUSES",
     "CapabilityDimension",
     "KnowledgeChunkLink",
     "KnowledgeEdge",
     "KnowledgeNode",
+    "KnowledgeNodeQuestion",
     "QuestionCapabilityLink",
     "SpaceGraphOverride",
 ]

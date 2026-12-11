@@ -1,0 +1,40 @@
+{
+  "items": [
+    {
+      "idempotency_key": "cjeval:math:demo:1",
+      "scope": "public",
+      "stage_tag": "middle",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "身份与首条重复、内容不同的题：8+8 等于多少？",
+      "options": [
+        {"key": "A", "text": "16"},
+        {"key": "B", "text": "17"}
+      ],
+      "answer": {"value": "A"},
+      "solution_steps": [],
+      "knowledge_point_ids": [],
+      "status": "pending",
+      "source": "import",
+      "source_ref": {"dataset": "CJEval", "grade": "七年级", "edition": "人教版"}
+    },
+    {
+      "idempotency_key": "cjeval:math:demo:9",
+      "scope": "public",
+      "stage_tag": "middle",
+      "subject": "math",
+      "question_type": "choice",
+      "stem": "2+2 等于多少？",
+      "options": [
+        {"key": "A", "text": "4"},
+        {"key": "B", "text": "5"}
+      ],
+      "answer": {"value": "A"},
+      "solution_steps": [],
+      "knowledge_point_ids": [],
+      "status": "pending",
+      "source": "import",
+      "source_ref": {"dataset": "CJEval", "grade": "七年级", "edition": "人教版"}
+    }
+  ]
+}

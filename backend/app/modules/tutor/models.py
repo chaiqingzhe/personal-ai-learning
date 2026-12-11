@@ -111,7 +111,10 @@ class TutorSession(Base, TimestampMixin, SchemaVersionMixin, SpaceScopedMixin):
     """One learner question session; ``L0`` is always the starting level."""
 
     __tablename__ = "tutor_sessions"
-    __table_args__ = (Index("ix_tutor_sessions_space_user", "space_id", "user_id"),)
+    __table_args__ = (
+        Index("ix_tutor_sessions_space_user", "space_id", "user_id"),
+        Index("ix_tutor_sessions_node", "node_id"),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
@@ -136,6 +139,12 @@ class TutorSession(Base, TimestampMixin, SchemaVersionMixin, SpaceScopedMixin):
     # obligation is remembered here and retried on the next tutor interaction,
     # instead of being published as an event nobody consumes.
     retest_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # B3 验收 3：会话要能自证「为什么是这道题」与「材料在哪」。
+    # 都可空：自由提问与历史会话没有这两项。
+    selection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    selection_material: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # B3 验收 1「节点能开始」：会话真实挂到知识节点上，而不是只靠一段文案。
+    node_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
 
 
 class TutorTurn(Base):

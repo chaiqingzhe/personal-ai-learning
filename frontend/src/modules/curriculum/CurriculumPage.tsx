@@ -5,8 +5,13 @@
  * 每一步都能单独失败并单独重试，因为模型产出不可用是常态而不是异常。
  */
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import { ApiError } from '../../kernel/api/client';
+import { useAuth } from '../../kernel/auth/useAuth';
+import { stageLabel } from '../../kernel/stage';
+import { ErrorState } from '../../kernel/ui/ErrorState';
+import { MasteryBadge } from '../../kernel/ui/MasteryBadge';
 import { EmptyState } from '../../kernel/ui/EmptyState';
 import { LoadingBlock } from '../../kernel/ui/Loading';
 import { useToast } from '../../kernel/ui/Toast';
@@ -20,13 +25,35 @@ import {
   type Outline,
   type StudyPath,
 } from './api';
+import { handoffFor, masteryHint, startButtonLabel, stepLocator } from './path';
 import './curriculum.css';
 
-const DEFAULT_STAGE = 'college';
-const DEFAULT_SUBJECT = 'general';
+/**
+ * 学科下拉。键与后端 ``questions.subject`` 同口径（小写英文），
+ * 加中文标签；``general`` 是「不分学科」的通用主题。
+ */
+const SUBJECT_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: 'math', label: '数学' },
+  { value: 'chinese', label: '语文' },
+  { value: 'english', label: '英语' },
+  { value: 'physics', label: '物理' },
+  { value: 'chemistry', label: '化学' },
+  { value: 'biology', label: '生物' },
+  { value: 'history', label: '历史' },
+  { value: 'geography', label: '地理' },
+  { value: 'politics', label: '道德与法治' },
+  { value: 'science', label: '科学' },
+  { value: 'general', label: '通用（不分学科）' },
+];
 
 export default function CurriculumPage(): ReactElement {
   const toast = useToast();
+  const navigate = useNavigate();
+  const { spaces, currentSpaceId } = useAuth();
+  // B3 验收 1：学段只能来自当前学习空间，前端不再自己挑一个。
+  const space = spaces.find((item) => item.space.space_id === currentSpaceId)?.space ?? null;
+  const stageTag = space?.stage_tag ?? '';
+  const [subject, setSubject] = useState('');
   const [topics, setTopics] = useState<CurriculumTopic[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -35,13 +62,17 @@ export default function CurriculumPage(): ReactElement {
   const [active, setActive] = useState<CurriculumTopic | null>(null);
   const [outline, setOutline] = useState<Outline | null>(null);
   const [path, setPath] = useState<StudyPath | null>(null);
+  // 读不到主题列表时必须显式报错，不能落到「还没有学习主题」——那是在假装从零开始。
+  const [listError, setListError] = useState<ApiError | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
       const result = await listTopics();
       setTopics(result.items);
+      setListError(null);
     } catch (error) {
+      setListError(error instanceof ApiError ? error : new ApiError({ status: 0, code: 'unexpected_error', message: errorMessage(error) }));
       toast.error(errorMessage(error));
     } finally {
       setLoading(false);
@@ -58,12 +89,20 @@ export default function CurriculumPage(): ReactElement {
       toast.error('先输入一个学习主题');
       return;
     }
+    if (!stageTag) {
+      toast.error('当前空间没有学段信息，无法创建课程');
+      return;
+    }
+    if (!subject) {
+      toast.error('先选一个学科');
+      return;
+    }
     setBusy('create');
     try {
       const topic = await createTopic({
         title: trimmed,
-        stage_tag: DEFAULT_STAGE,
-        subject: DEFAULT_SUBJECT,
+        stage_tag: stageTag,
+        subject,
         goal: goal.trim() || null,
       });
       setTitle('');
@@ -116,11 +155,26 @@ export default function CurriculumPage(): ReactElement {
     setBusy('path');
     try {
       setPath(await fetchStudyPath(topic.id));
+      // 起点按钮要带课程标题，先把当前主题记下来。
+      setActive(topic);
     } catch (error) {
+      // 别把上一个主题的路径留在面板上，让人以为它是刚点的这门课。
+      setPath(null);
       toast.error(errorMessage(error));
     } finally {
       setBusy(null);
     }
+  };
+
+  const onStart = (node: StudyPath['nodes'][number], step: number): void => {
+    if (!path || !active) return;
+    const handoff = handoffFor(active.title, step, node);
+    if (!handoff) {
+      toast.error('这门主题缺少标题，暂时无法开始学习');
+      return;
+    }
+    // 只做路由交接，会话由 tutor 侧创建（它负责 recent-session 记账）。
+    navigate('/tutor', { state: handoff });
   };
 
   return (
@@ -133,6 +187,15 @@ export default function CurriculumPage(): ReactElement {
       </header>
 
       <div className="curriculum__form">
+        <div className="curriculum__stage">
+          <span className="muted">学段</span>
+          <strong>{stageTag ? stageLabel(stageTag) : '未设置'}</strong>
+          <span className="muted">
+            {stageTag
+              ? '来自当前学习空间，课程内不可更改'
+              : '当前空间没有学段信息，请先在空间设置里选择'}
+          </span>
+        </div>
         <input
           className="curriculum__input"
           placeholder="例如：傅里叶变换 / 日本战国史 / Kubernetes 网络"
@@ -142,6 +205,19 @@ export default function CurriculumPage(): ReactElement {
             if (event.key === 'Enter') void onCreate();
           }}
         />
+        <select
+          className="curriculum__input"
+          aria-label="学科"
+          value={subject}
+          onChange={(event) => setSubject(event.target.value)}
+        >
+          <option value="">选择学科…</option>
+          {SUBJECT_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
         <input
           className="curriculum__input"
           placeholder="可选：你想达到什么程度"
@@ -151,7 +227,7 @@ export default function CurriculumPage(): ReactElement {
         <button
           type="button"
           className="curriculum__btn"
-          disabled={busy === 'create'}
+          disabled={busy === 'create' || !stageTag || !subject.trim()}
           onClick={() => void onCreate()}
         >
           {busy === 'create' ? '创建中…' : '创建主题'}
@@ -160,6 +236,13 @@ export default function CurriculumPage(): ReactElement {
 
       {loading ? (
         <LoadingBlock label="正在读取主题…" />
+      ) : listError ? (
+        <ErrorState
+          error={listError}
+          title="主题列表读取失败"
+          hint="这不代表你还没有主题；网络或后端恢复后点「重试」。"
+          onRetry={() => void refresh()}
+        />
       ) : topics.length === 0 ? (
         <EmptyState
           title="还没有学习主题"
@@ -237,15 +320,51 @@ export default function CurriculumPage(): ReactElement {
 
       {path ? (
         <article className="curriculum__panel">
-          <h2>从零开始的学习顺序（共 {path.total} 步）</h2>
+          <h2>
+            学习顺序{active ? ` · ${active.title}` : ''}（共 {path.total} 步）
+          </h2>
+          {masteryHint(path) ? (
+            <p className="curriculum__hint">{masteryHint(path)}</p>
+          ) : null}
           <ol className="curriculum__path">
-            {path.nodes.map((node, index) => (
-              <li key={node.code}>
-                <span className="curriculum__step">{index + 1}</span>
-                <strong>{node.name}</strong>
-                <span className="curriculum__difficulty">第 {node.depth} 层</span>
-              </li>
-            ))}
+            {path.nodes.map((node, index) => {
+              // 全部掌握时没有「起点」，但每节都可复习——不让用户无路可走。
+              const allMastered = path.start_code === null;
+              const isStart = node.code === path.start_code;
+              return (
+                <li
+                  key={node.code}
+                  className={isStart ? 'curriculum__path-item curriculum__path-item--start' : 'curriculum__path-item'}
+                >
+                  <span className="curriculum__step">{index + 1}</span>
+                  <strong>{node.name}</strong>
+                  <span className="curriculum__difficulty">第 {node.depth} 层</span>
+                  {node.mastered ? (
+                    <>
+                      {/* 没有展示用等级时不画徽标：MasteryBadge 对 null 会回落成「未掌握」，
+                          和旁边的「已掌握」自相矛盾。 */}
+                      {node.mastery_level ? (
+                        <MasteryBadge level={node.mastery_level} size="sm" />
+                      ) : null}
+                      <span className="curriculum__mastered" title="已读到本人掌握度">
+                        已掌握
+                      </span>
+                    </>
+                  ) : null}
+                  {isStart || allMastered ? (
+                    <button
+                      type="button"
+                      className="curriculum__btn curriculum__btn--start"
+                      onClick={() => onStart(node, index + 1)}
+                      title={stepLocator(index + 1, node)}
+                      aria-label={`${allMastered ? '复习' : startButtonLabel(path)}：第 ${index + 1} 步「${node.name}」`}
+                    >
+                      {allMastered ? '复习这一节' : startButtonLabel(path)}
+                    </button>
+                  ) : null}
+                </li>
+              );
+            })}
           </ol>
         </article>
       ) : null}

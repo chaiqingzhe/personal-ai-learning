@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -76,7 +77,23 @@ class MemorySourceEventOut(BaseModel):
     created_at: datetime
 
 
+class MemoryInferenceRefOut(BaseModel):
+    """认知推断引用（只读展示；``is_inference`` 永远为 True）。"""
+
+    inference_id: UUID
+    task_type: str
+    output_mode: str
+    status: str
+    as_of: datetime
+    computed_at: datetime
+    value: dict[str, Any] | None = None
+    caveats: list[str] = Field(default_factory=list)
+    is_inference: bool = True
+
+
 class MemoryFactSourcesOut(BaseModel):
     fact_id: UUID
     source_event_ids: list[UUID]
     events: list[MemorySourceEventOut]
+    #: 关于该事实的认知推断引用；认知模块缺席/影子模式/无推断时为空。
+    inference_refs: list[MemoryInferenceRefOut] = Field(default_factory=list)

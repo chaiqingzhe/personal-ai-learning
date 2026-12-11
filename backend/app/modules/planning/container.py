@@ -133,6 +133,9 @@ def build_bundle(ctx: ModuleContext) -> PlanningBundle:
         cooldown_lookup=partial(attempt_cooldown_lookup, ctx.db),
         # exam_proximity ranks against planning's own exam_dates table.
         exam_days_lookup=partial(nearest_exam_days, ctx.db),
+        # Wave 1 标定开关由 Settings 显式注入；关闭时选择器完全不读
+        # statistical_difficulty，行为与旧路径一致。
+        calibration_enabled=bool(getattr(ctx.settings, "calibration_enabled", False)),
     )
     service = PlanningService(
         db=ctx.db,

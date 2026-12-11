@@ -26,6 +26,7 @@ from app.kernel.errors import Forbidden, ServiceNotFound, Unauthorized, Validati
 from app.kernel.http.security import space_guard
 from app.modules.attempts.contracts import KnowledgeStateService
 from app.modules.attempts.schemas import (
+    AttemptAnswerResponse,
     AttemptCorrection,
     AttemptCreate,
     AttemptEventResponse,
@@ -195,15 +196,69 @@ async def _knowledge_state_changes(
 # ---------------------------------------------------------------------------
 
 
-@router.post("", response_model=AttemptEventResponse)
+@router.post(
+    "", response_model=AttemptEventResponse | AttemptAnswerResponse
+)
 async def record_attempt(
     payload: AttemptCreate,
     request: Request,
     ctx: RequestContext = Depends(require_user),
-) -> AttemptEventResponse:
-    """记录一次作答（``client_attempt_id`` 幂等；重复请求返回原事件）。"""
+) -> AttemptEventResponse | AttemptAnswerResponse:
+    """记录一次作答（``client_attempt_id`` 幂等；重复请求返回原事件）。
+
+    * 旧路径：客户端自报 ``is_correct``（兼容既有调用方）；
+    * 新路径：传 ``submitted_answer`` / ``self_report``，服务端按共享判分
+      契约输出三态。主观题 ``pending_review`` 不写证据（``attempt=None``）。
+    """
 
     store = _event_store(request)
+    if payload.uses_server_grading:
+        out, verdict = await store.record_graded(ctx, payload)
+        task_ref = (
+            str(payload.task_id) if payload.task_id is not None else None
+        )
+        tutor_ref = (
+            str(payload.tutor_session_id)
+            if payload.tutor_session_id is not None
+            else None
+        )
+        if out is None:
+            return AttemptAnswerResponse(
+                status="pending_review",
+                grading_source=verdict.source.value,
+                question_id=payload.question_id,
+                question_version=payload.question_version,
+                is_correct=None,
+                task_id=task_ref,
+                tutor_session_id=tutor_ref,
+                metadata={
+                    "pending_review": True,
+                    "from_cache": False,
+                    "knowledge_point_ids": [],
+                },
+            )
+        changes = await _knowledge_state_changes(request, ctx, out)
+        records = out.step_records or {}
+        return AttemptAnswerResponse(
+            status="recorded",
+            grading_source=verdict.source.value,
+            question_id=out.question_id,
+            question_version=out.question_version,
+            is_correct=out.is_correct,
+            evidence_type=out.evidence_type.value,
+            evidence_weight=out.evidence_weight,
+            independent=bool(verdict.independent),
+            task_id=records.get("task_id") or task_ref,
+            tutor_session_id=records.get("tutor_session_id") or tutor_ref,
+            attempt=attempt_response(out, knowledge_state_changes=changes),
+            knowledge_state_changes=changes,
+            metadata={
+                "from_cache": bool(out.metadata.get("from_cache")),
+                "knowledge_point_ids": list(
+                    out.metadata.get("knowledge_point_ids") or ()
+                ),
+            },
+        )
     out = await store.record(ctx, payload.to_event(ctx))
     return attempt_response(
         out,

@@ -41,6 +41,7 @@ from app.modules.questions.schemas import (
     QuestionPatchIn,
     QuestionProfileOut,
     QuestionProfilePatchIn,
+    QuestionPublishIn,
     QuestionReviewEventOut,
     QuestionValidateIn,
     QuestionValidateOut,
@@ -105,8 +106,14 @@ def get_variant_service(
     return variants
 
 
-def _question_out(record: QuestionRecord) -> QuestionOut:
-    return QuestionOut(**asdict(record))
+def _question_out(record: QuestionRecord, *, view: str = "default") -> QuestionOut:
+    """题目投影；``view='student'`` 时剔除标准答案与解析，避免练习页泄题。"""
+
+    payload = asdict(record)
+    if view == "student":
+        payload["answer"] = {}
+        payload["solution_steps"] = []
+    return QuestionOut(**payload)
 
 
 # ------------------------------------------------------------- audit read-only
@@ -280,8 +287,13 @@ async def list_questions(
     q: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    view: str = Query(default="default", pattern="^(default|student)$"),
 ) -> QuestionListOut:
-    """Default view = public(当前学段) + 本 space + 本人 personal；跨 space 不可见。"""
+    """Default view = public(当前学段) + 本 space + 本人 personal；跨 space 不可见。
+
+    ``view=student`` 只返回题干/选项等作答所需字段，``answer`` 与
+    ``solution_steps`` 置空，供学生练习页取题。
+    """
 
     records, total = await service.list_questions(
         ctx,
@@ -296,7 +308,7 @@ async def list_questions(
         offset=offset,
     )
     return QuestionListOut(
-        items=[_question_out(record) for record in records],
+        items=[_question_out(record, view=view) for record in records],
         total=total,
         limit=limit,
         offset=offset,
@@ -705,15 +717,34 @@ async def variant_for_retest(
     )
 
 
+# ------------------------------------------------------- 审核发布（导入候选）
+@router.post("/{question_id}/publish", response_model=QuestionOut)
+async def publish_question(
+    question_id: UUID,
+    ctx: RequestContext = Depends(space_guard),
+    service: SqlQuestionBankService = Depends(get_question_service),
+    payload: QuestionPublishIn | None = Body(default=None),
+) -> QuestionOut:
+    """平台管理员审核发布导入的公共候选题（仅 pending → published）。"""
+
+    record = await service.publish_question(
+        ctx,
+        question_id,
+        note=payload.note if payload is not None else None,
+    )
+    return _question_out(record)
+
+
 # ------------------------------------------------------------------ single item
 @router.get("/{question_id}", response_model=QuestionOut)
 async def get_question(
     question_id: UUID,
     ctx: RequestContext = Depends(space_guard),
     service: SqlQuestionBankService = Depends(get_question_service),
+    view: str = Query(default="default", pattern="^(default|student)$"),
 ) -> QuestionOut:
     record = await service.get_question_record(ctx, question_id)
-    return _question_out(record)
+    return _question_out(record, view=view)
 
 
 @router.patch("/{question_id}", response_model=QuestionOut)

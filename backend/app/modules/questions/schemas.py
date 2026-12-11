@@ -73,6 +73,7 @@ class QuestionOut(BaseModel):
     error_taxonomy: list[Any]
     knowledge_point_ids: list[UUID]
     difficulty: float | None
+    statistical_difficulty: float | None = None
     quality_grade: str
     status: str
     version: int
@@ -101,6 +102,14 @@ class QuestionDeleteOut(BaseModel):
     question_id: UUID
     status: str
     version: int
+
+
+class QuestionPublishIn(BaseModel):
+    """Admin review payload for publishing an imported public candidate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=1000)
 
 
 class QuestionVersionOut(BaseModel):

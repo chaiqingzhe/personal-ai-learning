@@ -11,6 +11,7 @@ from app.modules.knowledge.contracts import (
     KnowledgeGraphService,
     KnowledgeGraphWriter,
 )
+from app.modules.knowledge.mapping import KnowledgeNodeQuestionStore
 from app.modules.knowledge.service import (
     SqlKnowledgeGraphService,
     SqlKnowledgeStore,
@@ -35,9 +36,11 @@ class KnowledgeModule:
         ctx.register_service(KnowledgeGraphService, graph)
         ctx.register_service(SqlKnowledgeGraphService, graph)
         ctx.register_service(SqlKnowledgeStore, store)
+        mapping = KnowledgeNodeQuestionStore(ctx.db)
+        ctx.register_service(KnowledgeNodeQuestionStore, mapping)
         writer = SqlKnowledgeGraphWriter(ctx.db)
         ctx.register_service(KnowledgeGraphWriter, writer)
-        self._services = (graph, store, writer)
+        self._services = (graph, store, mapping, writer)
 
     async def shutdown(self) -> None:
         """Release resources here (called in reverse dependency order)."""

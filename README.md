@@ -10,6 +10,7 @@
 |---|---|
 | **克隆后 5 分钟跑起来** | **[docs/QUICKSTART.md](docs/QUICKSTART.md)** ← 先读这个 |
 | 查某个 API 怎么用 | [docs/API_REFERENCE.md](docs/API_REFERENCE.md) |
+| **建库 / 题库 / 资料库怎么搭** | [docs/BUILD_DB_QUESTIONBANK_LIBRARY.md](docs/BUILD_DB_QUESTIONBANK_LIBRARY.md)（含示例题库与一键脚本） |
 | 了解哪些功能还没真正通电 | [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) |
 | 部署到自己的服务器 | [deploy/README.md](deploy/README.md)（占位符替换说明） |
 | 全部文档导航 | [docs/README.md](docs/README.md) |
@@ -120,6 +121,8 @@ SQLite 可跑测试，生产目标 PostgreSQL 16 + pgvector + Redis；后端 **1
 │   ├── MODULE_GUIDE.md             # 加后端模块的完整指南（本轮）
 │   ├── VERIFICATION.md             # 第 16 章验收指标 → 可执行清单（本轮）
 │   ├── INTEGRATIONS.md             # 6 项离线/外部集成总表：已接入什么/还差什么（本轮）
+│   ├── BUILD_DB_QUESTIONBANK_LIBRARY.md  # 建库 / 题库 / 资料库 / 检索 的搭建与验收指南
+│   ├── examples/                   # 可直接导入的示例题库、示例资料、一键装内容脚本
 │   ├── DEPLOY_PI.md                # 树莓派单机部署 / 升级 / 备份 timer / 回滚锚点
 │   ├── runbooks/                   # 备份恢复 / 可观测性两份运维 runbook
 │   └── integrations/               # 6 份集成细节：评估/导入/FSRS/Redis+pgvector/云解析/AI 配置

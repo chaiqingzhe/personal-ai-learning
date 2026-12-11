@@ -31,7 +31,7 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.12"
-  NODE_VERSION: "20"
+  NODE_VERSION: "22"
   # 测试与迁移冒烟都用临时 SQLite；不要指向 dev.db
   APP_ENV: test
   APP_JWT_SECRET: ci-only-secret-at-least-32-bytes-long
@@ -121,7 +121,11 @@ jobs:
       - uses: pnpm/action-setup@v4
         if: steps.guard.outputs.ready == 'true'
         with:
-          version: 9
+          # 前端用 pnpm 11 开发：pnpm-lock.yaml 是 9.0、构建脚本白名单写在
+          # frontend/pnpm-workspace.yaml 的 allowBuilds。pnpm 9 读不懂这份 settings
+          # 文件，会以「packages field missing or empty」直接失败；pnpm 11 又要求
+          # Node >= 22.13（见 workflow 顶部 NODE_VERSION），所以这里跟开发环境对齐。
+          version: 11
 
       - uses: actions/setup-node@v4
         if: steps.guard.outputs.ready == 'true'
@@ -393,6 +397,11 @@ jobs:
       APP_DEV_AUTH_ENABLED: "true"
       E2E_DATABASE_URL: postgresql+asyncpg://app:app@127.0.0.1:5432/learning
       E2E_REDIS_URL: redis://127.0.0.1:6379/0
+      # alembic/env.py 只认 APP_DATABASE_URL / ALEMBIC_DATABASE_URL，缺了就回落到
+      # alembic.ini 的 sqlite:///./dev.db：迁移会"成功"地建在一个一次性 SQLite 上，
+      # 而 seed 脚本连的却是 5432 的 Postgres，于是报 relation "refresh_tokens"
+      # does not exist。两个变量必须指向同一个库。
+      APP_DATABASE_URL: postgresql+asyncpg://app:app@127.0.0.1:5432/learning
     steps:
       - uses: actions/checkout@v4
 
@@ -422,7 +431,8 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          # 与 frontend job 保持一致：pnpm 11 + Node 22，见该 job 的注释。
+          version: 11
 
       - uses: actions/setup-node@v4
         with:

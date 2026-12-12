@@ -40,6 +40,86 @@ _SCAN_PLACEHOLDER_RES = (
 )
 _SCAN_PLACEHOLDER_MAX_CHARS = 60
 
+#: 句末标点：短行以它结尾时认为一段话结束，不再与下一行合并。
+_TERMINAL_PUNCTUATION = "。！？；：…!?;:）)]】”\"'."
+
+#: 纯页码行（PDF 文本层会把页脚页码单独抽成一行）。
+_PAGE_NUMBER_RE = re.compile(r"\d{1,4}")
+
+
+def _ends_segment(content: str) -> bool:
+    stripped = content.rstrip()
+    return bool(stripped) and stripped[-1] in _TERMINAL_PUNCTUATION
+
+
+def _merge_line_nodes(nodes: list[DocNode], *, max_chars: int) -> list[DocNode]:
+    """Merge consecutive same-page ``text`` nodes into paragraph-sized nodes.
+
+    PDF 文本层按"行"返回，一章正文会被切成几十个十几字的短节点；直接一行一
+    块会让检索块过碎（实测 51 本教材 24 万块、平均 13 字）。这里把同页的短行
+    按句子边界拼回段落，再把段落交给窗口切分：
+
+    * 只合并 ``node_type == "text"``，``heading`` / 表格 / 公式 / 题目保持独立；
+    * 不跨页合并（provenance 仍能落到具体页）；
+    * 行内重复（同页重复页眉/页脚）跳过；
+    * 上一行以句末标点结尾时先断开，下一行起新段；
+    * 合并后长度不超过 ``max_chars``。
+
+    合并后的节点沿用第一条节点的 ``source_page`` / ``source_bbox`` / metadata，
+    因此不会伪造定位信息。
+    """
+
+    merged: list[DocNode] = []
+    buffer: list[str] = []
+    buffer_source: DocNode | None = None
+    buffer_page: int | None = None
+
+    def flush() -> None:
+        nonlocal buffer, buffer_source, buffer_page
+        if buffer and buffer_source is not None:
+            merged.append(
+                DocNode(
+                    node_id=buffer_source.node_id,
+                    node_type=buffer_source.node_type,
+                    content="\n".join(buffer),
+                    page_no=buffer_source.page_no,
+                    source_bbox=buffer_source.source_bbox,
+                    source_page=buffer_source.source_page,
+                    metadata=buffer_source.metadata,
+                )
+            )
+        buffer = []
+        buffer_source = None
+        buffer_page = None
+
+    for node in nodes:
+        content = _normalize(node.content)
+        node_type = (node.node_type or "text").strip().lower()
+        if not content or node_type != "text":
+            flush()
+            merged.append(node)
+            continue
+        if _PAGE_NUMBER_RE.fullmatch(content):
+            # 页脚页码单独成行时丢弃：页码信息已落在 source_page 上。
+            continue
+        page = node.source_page if node.source_page is not None else node.page_no
+        current_size = sum(len(item) + 1 for item in buffer)
+        if buffer and (
+            _ends_segment(buffer[-1])
+            or page != buffer_page
+            or current_size + len(content) > max_chars
+        ):
+            flush()
+        if not buffer:
+            buffer_source = node
+            buffer_page = page
+        elif content == buffer[-1]:
+            # 同页重复行（页眉/页脚/书眉）直接丢弃，避免污染段落。
+            continue
+        buffer.append(content)
+    flush()
+    return merged
+
 
 @dataclass(frozen=True, slots=True)
 class ChunkDraft:
@@ -66,11 +146,17 @@ def build_chunks(
     if max_chars <= 0:
         max_chars = 800
     overlap_chars = max(0, min(overlap_chars, max_chars // 2))
+    usable = [
+        node
+        for node in nodes
+        if _normalize(node.content)
+        and not _is_scan_placeholder(_normalize(node.content))
+    ]
     drafts: list[ChunkDraft] = []
     seen: set[str] = set()
-    for node in nodes:
+    for node in _merge_line_nodes(usable, max_chars=max_chars):
         content = _normalize(node.content)
-        if not content or _is_scan_placeholder(content):
+        if not content:
             continue
         chunk_type = _chunk_type(
             node.node_type,
@@ -84,7 +170,8 @@ def build_chunks(
         locator_precision = _locator_precision(node, source_page=source_page)
         for piece in _split(content, max_chars, overlap_chars):
             normalized_piece = piece.strip()
-            if not normalized_piece:
+            if len(normalized_piece) < 2:
+                # 单字符残片（PDF 文本层的 ® / 页码残渣）不可检索，丢弃。
                 continue
             digest = hashlib.sha256(normalized_piece.encode("utf-8")).hexdigest()
             if digest in seen:

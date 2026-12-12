@@ -36,7 +36,7 @@ from app.modules.ingestion.models import (
     SourceDocument,
 )
 from app.modules.ingestion.pipeline import DocumentPipeline
-from app.modules.ingestion.retrieval import HybridRetrievalService
+from app.modules.ingestion.retrieval import HybridRetrievalService, _keyword_terms
 from app.modules.ingestion.routing import select_route
 from app.kernel.errors import Conflict
 from app.modules.ingestion.state import (
@@ -690,6 +690,83 @@ async def test_retrieval_is_space_isolated(db, config: ConfigRegistry) -> None:
         filters=RetrievalFilters(source_ids=(str(ids_a[0]),)),
     )
     assert filtered.routes["metadata"]["status"] == "ok"
+
+
+def test_keyword_terms_cover_phrase_latin_and_chinese_windows() -> None:
+    terms = _keyword_terms("DNA 双螺旋结构")
+
+    assert terms[0] == "dna 双螺旋结构"  # 整串短语优先，命中即高权重
+    assert "dna" in terms
+    assert {"双螺旋结构", "双螺旋"} <= set(terms)  # 长窗口优先于二元组
+    assert _keyword_terms("a") == []  # 单字不召回：噪声远大于收益
+    assert "勾股定理" in _keyword_terms("勾股定理的证明方法")
+    assert len(_keyword_terms("勾股定理的证明方法")) <= 8
+
+
+async def test_keyword_route_matches_chinese_terms_not_just_whole_phrase(
+    db, config: ConfigRegistry
+) -> None:
+    """一条中文问句要能命中「只是部分字面相同」的教材段落。
+
+    回归点：早先关键词路只做整串 ``LIKE '%勾股定理的证明方法%'``，正文写「勾股定理的
+    证明」也算不命中，检索结果经常是 0 条。
+    """
+
+    space_id = uuid4()
+    _, (proof_id, application_id, unrelated_id) = await insert_source_and_chunks(
+        db,
+        space_id,
+        [
+            {
+                "content": "勾股定理的证明：用四个全等直角三角形拼出正方形，面积法可证。",
+                "title": "数学八年级上册.pdf",
+            },
+            {
+                "content": "勾股定理的应用：已知两条直角边，求斜边长度。",
+                "title": "数学八年级上册.pdf",
+            },
+            {"content": "三角形内角和是 180 度，与本题无关。"},
+        ],
+        name="数学八年级上册.pdf",
+    )
+    retrieval = HybridRetrievalService(db, config)
+
+    result = await retrieval.search_with_meta(make_ctx(space_id), "勾股定理的证明方法")
+
+    ids = [chunk.chunk_id for chunk in result.chunks]
+    assert str(proof_id) in ids
+    assert str(application_id) in ids
+    assert str(unrelated_id) not in ids
+    assert ids[0] == str(proof_id)  # 「证明」也命中的段落排最前
+    assert result.routes["keyword"]["terms"][0] == "勾股定理的证明方法"
+    assert "勾股定理" in result.routes["keyword"]["terms"]
+
+
+async def test_portable_vector_route_skips_when_space_exceeds_chunk_cap(
+    db, config: ConfigRegistry
+) -> None:
+    """SQLite 便携向量路超过 chunk 上限时跳过，而不是读 100s 才返回。"""
+
+    space_id = uuid4()
+    await insert_source_and_chunks(
+        db,
+        space_id,
+        [{"content": "photosynthesis light reaction", "embedding": [1.0, 0.0]}],
+        name="cap.md",
+    )
+    config.set_override(space_id, "retrieval", {"vector_portable_max_chunks": 0})
+    retrieval = HybridRetrievalService(db, config)
+
+    result = await retrieval.search_with_meta(
+        make_ctx(space_id),
+        "photosynthesis",
+        filters=RetrievalFilters(extra={"query_embedding": [1.0, 0.0]}),
+    )
+
+    assert result.routes["vector"]["status"] == "skipped"
+    assert result.routes["vector"]["reason"] == "portable_vector_over_cap"
+    assert result.routes["vector"]["scoped_chunks"] == 1
+    assert result.routes["keyword"]["candidates"] == 1
 
 
 async def test_cache_key_includes_space_id(db, config: ConfigRegistry) -> None:

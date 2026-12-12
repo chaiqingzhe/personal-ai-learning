@@ -539,6 +539,8 @@
     "prompt_version": "v1",
     "cache_size": 128,
     "vector_enabled": true,
+    "vector_portable_max_chunks": 5000,
+    "vector_portable_skip_over_cap": true,
     "min_query_chars": 1
   }
 }

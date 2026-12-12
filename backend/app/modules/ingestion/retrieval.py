@@ -36,6 +36,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -76,6 +77,50 @@ VECTOR_CANDIDATE_CAP = 5000
 
 #: Keyset page size for that bounded scan (``retrieval.vector_candidate_batch_size``).
 VECTOR_CANDIDATE_BATCH = 500
+
+#: 关键词路把查询拆成词项的上限。整串短语 + 拉丁词 + 中文 n-gram（4/3/2 字窗口，
+#: 长窗口优先）；上限是为了让一条查询最多发 8 个 LIKE，避免「一句话 20 个窗口 →
+#: 20 次全表扫描」。长窗口优先很关键：``的证明方法`` 这种公共片段命中谁都会中，
+#: ``勾股定理`` 才真正指向教材里的那一段。
+KEYWORD_MAX_TERMS = 8
+
+_CJK_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
+_LATIN_TOKEN_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9+#._-]*")
+
+
+def _keyword_terms(query: str, *, max_terms: int = KEYWORD_MAX_TERMS) -> list[str]:
+    """把一条中文查询拆成可做 LIKE 的词项（整串 → 拉丁词 → 4/3/2 字中文窗口）。
+
+    早先关键词路只做「整串子串匹配」：``勾股定理的证明方法`` 只有正文里出现
+    这 9 个字才命中，教材里写「勾股定理」的地方一条都想不起来。这里改成词项
+    召回 + 长度加权重排：命中的窗口越长、命中越多，名次越前，整串命中再加权。
+    中文不引入分词词典，用 n-gram 窗口近似——对教材正文足够，且零依赖、可移植。
+    """
+
+    terms: list[str] = []
+
+    def add(term: str) -> None:
+        lowered = term.strip().lower()
+        if len(lowered) >= 2 and lowered not in terms:
+            terms.append(lowered)
+
+    add(query)
+    for token in _LATIN_TOKEN_RE.findall(query):
+        add(token)
+    for run in _CJK_RUN_RE.findall(query):
+        if len(run) <= 2:
+            add(run)
+            continue
+        if len(run) <= 8:
+            add(run)  # 短句整串最可靠，保留为高权重词项
+        for size in (4, 3, 2):
+            if size > len(run):
+                continue
+            for index in range(len(run) - size + 1):
+                add(run[index : index + size])
+                if len(terms) >= max_terms:
+                    return terms[:max_terms]
+    return terms[:max_terms]
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,11 +319,15 @@ class HybridRetrievalService(RetrievalService):
         }
         ranked: dict[str, list[KnowledgeChunk]] = {}
 
-        keyword_rows = await self._keyword_route(
+        keyword_rows, keyword_terms = await self._keyword_route(
             session, ctx, query, effective, policy, now
         )
         ranked["keyword"] = keyword_rows
-        routes["keyword"] = {"status": "ok", "candidates": len(keyword_rows)}
+        routes["keyword"] = {
+            "status": "ok",
+            "candidates": len(keyword_rows),
+            "terms": keyword_terms,
+        }
 
         vector_rows, vector_status = await self._vector_route(
             session, ctx, query, effective, policy, now
@@ -334,24 +383,47 @@ class HybridRetrievalService(RetrievalService):
         filters: RetrievalFilters,
         policy: dict[str, Any],
         now: Any,
-    ) -> list[KnowledgeChunk]:
+    ) -> tuple[list[KnowledgeChunk], list[str]]:
         # PostgreSQL note: when pg_trgm is available this predicate can become
         # ``content % :q ORDER BY similarity(content, :q)``; tsvector full-text
         # can replace LIKE as well. The portable ILIKE/LIKE fallback below keeps
         # SQLite tests honest without a dialect-specific second code path.
+        terms = _keyword_terms(query)
+        if not terms:
+            return [], []
+        limit = int(policy.get("keyword_limit", 50))
+        # 召回窗口要大于最终名额：先按词项捞候选，再按覆盖率排序取前 limit。
+        recall_limit = max(limit, min(limit * 4, 400))
         stmt = self._scope_query(select(KnowledgeChunk), ctx)
         stmt = self._apply_filters(stmt, filters, now)
-        lowered = query.lower()
+        title = func.lower(func.coalesce(KnowledgeChunk.title, ""))
         stmt = stmt.where(
             or_(
-                KnowledgeChunk.content.icontains(query, autoescape=True),
-                func.lower(func.coalesce(KnowledgeChunk.title, "")).contains(lowered),
+                *[
+                    KnowledgeChunk.content.icontains(term, autoescape=True)
+                    | title.contains(term)
+                    for term in terms
+                ]
             )
         )
         stmt = stmt.order_by(
             KnowledgeChunk.created_at.desc(), KnowledgeChunk.id
-        ).limit(int(policy.get("keyword_limit", 50)))
-        return list((await session.execute(stmt)).scalars().all())
+        ).limit(recall_limit)
+        rows = list((await session.execute(stmt)).scalars().all())
+        if len(rows) > 1:
+            lowered_query = query.strip().lower()
+
+            def coverage(row: KnowledgeChunk) -> tuple[int, int, int]:
+                content = (row.content or "").lower()
+                heading = (row.title or "").lower()
+                phrase = 1 if lowered_query and lowered_query in content else 0
+                # 长词项权重更高：命中「勾股定理」比命中「方法」更能说明对上了这一段。
+                title_score = sum(len(term) for term in terms if term in heading)
+                body_score = sum(len(term) for term in terms if term in content)
+                return phrase, title_score, body_score
+
+            rows.sort(key=coverage, reverse=True)
+        return rows[:limit], terms
 
     async def _vector_route(
         self,
@@ -416,6 +488,34 @@ class HybridRetrievalService(RetrievalService):
         ).scalar_one_or_none()
         if has_embeddings is None:
             return None, {"status": "skipped", "reason": "no_embeddings"}
+
+        # SQLite 便携回退要按行读 JSONB 向量：真实 79k chunk 库里一条查询要读
+        # ~1.7GB、耗时 100s+，交互不可用。超过上限时直接跳过并在路由元数据里
+        # 说明原因（生产环境走 pgvector，不受此限）。
+        portable_max = int(policy.get("vector_portable_max_chunks", 5000))
+        if bool(policy.get("vector_portable_skip_over_cap", True)):
+            scoped_total = int(
+                (
+                    await session.execute(
+                        self._scope_query(
+                            select(func.count(KnowledgeChunk.id)), ctx
+                        )
+                    )
+                ).scalar_one()
+            )
+            if scoped_total > portable_max:
+                logger.info(
+                    "SQLite 便携向量路跳过：scope 内 %s 条 chunk 超过 vector_portable_max_chunks=%s",
+                    scoped_total,
+                    portable_max,
+                )
+                return None, {
+                    "status": "skipped",
+                    "reason": "portable_vector_over_cap",
+                    "scoped_chunks": scoped_total,
+                    "portable_max_chunks": portable_max,
+                    "engine": "jsonb_python",
+                }
 
         query_vector, skipped = await self._resolve_query_vector(ctx, query, filters)
         if skipped is not None:

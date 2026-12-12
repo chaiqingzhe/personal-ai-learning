@@ -454,6 +454,17 @@
       "llm": {"model_alias": "tutor_quality", "max_tokens": 2000},
       "parse_profile": "academic_latex",
       "capacity": {"daily_new_max": 8, "daily_review_max": 25, "daily_other_max": 10, "ability_min_per_week": 2, "exam_prep_max_ratio": 0.4}
+    },
+    "primary": {
+      "_note": "小学段：第一阶段题库扩容（open_bank 导入）后启用，容量按低龄学生下调",
+      "scheduler": {"intervals_days": [1, 2, 4, 7, 15, 30], "interval_scale": 0.7},
+      "scheduler_poc": {"desired_retention": 0.85},
+      "tutor": {"max_hint_level": 3, "policy": "adaptive_L0L3", "solution_view": "after_attempt"},
+      "aqse": {"difficulty_range": [0.1, 0.6]},
+      "question_types": ["choice", "fill", "simple_calc"],
+      "llm": {"model_alias": "tutor_economy", "max_tokens": 800},
+      "parse_profile": "textbook",
+      "capacity": {"daily_new_max": 10, "daily_review_max": 30, "daily_other_max": 6, "ability_min_per_week": 2, "exam_prep_max_ratio": 0.3}
     }
   },
   "parse_polling": {

@@ -10,6 +10,7 @@ import { knowledgeLabel, useKnowledgeNames } from '../../kernel/hooks/useKnowled
 import { listPending, removePending } from '../../kernel/offline/queue';
 import { EmptyState } from '../../kernel/ui/EmptyState';
 import { ErrorState } from '../../kernel/ui/ErrorState';
+import { MathText } from '../../kernel/ui/MathText';
 import { LoadingBlock } from '../../kernel/ui/Loading';
 import { MasteryBadge, masteryDelta, MasteryBar } from '../../kernel/ui/MasteryBadge';
 import { useToast } from '../../kernel/ui/Toast';
@@ -760,7 +761,9 @@ export function PracticeRunner({
                 </span>
               ))}
             </div>
-            <h2 className="practice-stem">{question.stem}</h2>
+            <h2 className="practice-stem">
+              <MathText text={question.stem} />
+            </h2>
 
             {options.length > 0 ? (
               <div className="practice-options">
@@ -780,7 +783,10 @@ export function PracticeRunner({
                       >
                         <span className="practice-option__key">{option.key}</span>
                         {option.label && option.label !== option.key ? (
-                          <span className="practice-option__label">{option.label}</span>
+                          <MathText
+                            className="practice-option__label"
+                            text={option.label}
+                          />
                         ) : null}
                       </button>
                     );

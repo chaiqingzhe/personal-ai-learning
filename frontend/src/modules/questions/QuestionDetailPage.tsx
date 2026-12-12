@@ -5,6 +5,7 @@ import { useAsyncData } from '../../kernel/hooks/useAsyncData';
 import { knowledgeLabel, useKnowledgeNames } from '../../kernel/hooks/useKnowledgeNames';
 import { ErrorState } from '../../kernel/ui/ErrorState';
 import { LoadingBlock } from '../../kernel/ui/Loading';
+import { MathText } from '../../kernel/ui/MathText';
 import { getQuestion } from './api';
 import {
   answerKeyLabel,
@@ -88,14 +89,16 @@ export default function QuestionDetailPage(): ReactElement {
           <span className="badge badge--outline">v{question.version}</span>
         </div>
 
-        <h1 className="q-detail__stem">{question.stem}</h1>
+        <h1 className="q-detail__stem">
+          <MathText text={question.stem} />
+        </h1>
 
         {options.length > 0 ? (
           <ul className="q-options">
             {options.map((option) => (
               <li key={option.key} className="q-option">
                 <span className="q-option__key">{option.key}</span>
-                <span className="q-option__label">{option.label}</span>
+                <MathText className="q-option__label" text={option.label} />
               </li>
             ))}
           </ul>
@@ -148,7 +151,9 @@ export default function QuestionDetailPage(): ReactElement {
                 {answers.map((entry) => (
                   <div key={entry.key}>
                     <dt>{answerKeyLabel(entry.key)}</dt>
-                    <dd className="mono">{entry.value}</dd>
+                    <dd className="mono">
+                      <MathText text={entry.value} />
+                    </dd>
                   </div>
                 ))}
               </dl>
@@ -165,7 +170,9 @@ export default function QuestionDetailPage(): ReactElement {
             <div className="fold__body">
               <ol className="q-steps">
                 {steps.map((step, index) => (
-                  <li key={index}>{step}</li>
+                  <li key={index}>
+                    <MathText text={step} />
+                  </li>
                 ))}
               </ol>
             </div>

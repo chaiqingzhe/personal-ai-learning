@@ -8,6 +8,7 @@ import { knowledgeLabel, useKnowledgeNames } from '../../kernel/hooks/useKnowled
 import { EmptyState } from '../../kernel/ui/EmptyState';
 import { ErrorState } from '../../kernel/ui/ErrorState';
 import { LoadingBlock } from '../../kernel/ui/Loading';
+import { MathText } from '../../kernel/ui/MathText';
 import { useToast } from '../../kernel/ui/Toast';
 import { isUuid } from '../../kernel/utils/uuid';
 import {
@@ -116,7 +117,9 @@ function QuestionPanel({
         ) : null}
       </div>
 
-      <p className="dx-question__stem">{question.stem}</p>
+      <p className="dx-question__stem">
+        <MathText text={question.stem} />
+      </p>
 
       {question.knowledge_point_ids.length > 0 ? (
         <ul className="dx-kp-list" aria-label="本题知识点">

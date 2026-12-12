@@ -8,6 +8,7 @@ import { useAsyncData } from '../../kernel/hooks/useAsyncData';
 import { EmptyState } from '../../kernel/ui/EmptyState';
 import { ErrorState } from '../../kernel/ui/ErrorState';
 import { LoadingBlock } from '../../kernel/ui/Loading';
+import { MathText } from '../../kernel/ui/MathText';
 import { useToast } from '../../kernel/ui/Toast';
 import {
   answerAssessment,
@@ -544,7 +545,9 @@ function ActiveRunner({ detail, onExit }: ActiveRunnerProps): ReactElement {
             ) : null}
           </div>
 
-          <h2 className="assessment-stem">{stem}</h2>
+          <h2 className="assessment-stem">
+            <MathText text={stem} />
+          </h2>
 
           {questionLoading ? <p className="muted">正在加载选项…</p> : null}
 
@@ -574,7 +577,7 @@ function ActiveRunner({ detail, onExit }: ActiveRunnerProps): ReactElement {
                     onChange={() => setAnswer(currentQuestionId, option.key)}
                   />
                   <span className="assessment-option__key">{option.key}</span>
-                  <span className="assessment-option__text">{option.text}</span>
+                  <MathText className="assessment-option__text" text={option.text} />
                 </label>
               ))}
             </div>

@@ -107,6 +107,11 @@ BUILTIN_MODEL_ALIASES: frozenset[str] = frozenset(
     {"default", "tutor_main", "tutor_economy", "tutor_quality", "tutor_lite"}
 )
 
+#: 配置里的「向量档位别名」。``defaults.json`` 的 ``llm.embedding.model_alias``
+#: 默认是 ``embed``——同样不是网关真实模型名，原样发给 OpenAI 兼容网关的
+#: ``/v1/embeddings`` 会 404/400，导致 ``knowledge_chunks`` 永远建不起来。
+BUILTIN_EMBED_ALIASES: frozenset[str] = frozenset({"embed", "embedding"})
+
 #: 未注册 ``EgressPolicy``（独立单测 / platform 未启动）时只告警一次。
 _EGRESS_FALLBACK_WARNED = False
 
@@ -1235,6 +1240,28 @@ class SqlLLMClient(LLMClient):
             return default
         return name
 
+    def _embed_model_name(self, alias: str) -> str:
+        """把 ``llm.embedding.model_alias`` 解析成网关真实向量模型名。
+
+        与 :meth:`_model_name` 同一套规则：探测到的模型名原样用；内置档位别名
+        （``embed`` / ``embedding``）映射到 ``APP_GATEWAY_EMBED_MODEL``；其余自定义
+        名字原样交给网关注验。未配置 ``APP_GATEWAY_EMBED_MODEL`` 时保留别名，
+        让网关返回可读的 400，而不是在校验层伪造一个模型名。
+        """
+
+        name = (alias or "").strip()
+        embed_model = ""
+        if self.settings is not None:
+            embed_model = str(getattr(self.settings, "gateway_embed_model", "") or "").strip()
+        if not name:
+            return embed_model or name
+        models = tuple(self._gateway_state.get("models") or ())
+        if name in models:
+            return name
+        if embed_model and name in BUILTIN_EMBED_ALIASES:
+            return embed_model
+        return name
+
     async def _call_alias(
         self,
         *,
@@ -1309,11 +1336,12 @@ class SqlLLMClient(LLMClient):
         request_id: str,
     ) -> Any:
         embed = getattr(self._gateway, "embed")
+        model = self._embed_model_name(alias)
         attempt = 0
         while True:
             try:
                 result = await embed(
-                    model=alias,
+                    model=model,
                     texts=texts,
                     purpose=purpose.value,
                     request_id=request_id,

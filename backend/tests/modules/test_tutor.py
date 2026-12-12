@@ -1240,6 +1240,58 @@ class TestLLMClient:
         assert gateway.calls, "gateway must be called"
         assert gateway.calls[0]["model"] == "qwen-plus"
 
+    # 2026-12-12：embedding 档位别名（embed/embedding）同样不是真实模型名，
+    # 不解析就会让所有 /v1/embeddings 调用失败，知识库 chunk 永远建不起来。
+    def test_embed_alias_is_resolved_to_configured_embed_model(self) -> None:
+        settings = SimpleNamespace(gateway_embed_model="text-embedding-v3")
+        client = SqlLLMClient(
+            "http://gateway.test",
+            settings=settings,
+            gateway=FakeGateway(),
+            probe_on_startup=False,
+        )
+        assert client._embed_model_name("embed") == "text-embedding-v3"
+        assert client._embed_model_name("embedding") == "text-embedding-v3"
+        assert client._embed_model_name("text-embedding-v3") == "text-embedding-v3"
+
+    def test_embed_alias_is_kept_without_embed_model(self) -> None:
+        client = SqlLLMClient(
+            "http://gateway.test",
+            gateway=FakeGateway(),
+            probe_on_startup=False,
+        )
+        assert client._embed_model_name("embed") == "embed"
+
+    def test_custom_embed_model_name_is_kept(self) -> None:
+        settings = SimpleNamespace(gateway_embed_model="text-embedding-v3")
+        client = SqlLLMClient(
+            "http://gateway.test",
+            settings=settings,
+            gateway=FakeGateway(),
+            probe_on_startup=False,
+        )
+        assert client._embed_model_name("bge-m3") == "bge-m3"
+
+    async def test_embed_sends_resolved_model_to_gateway(
+        self, db, config: ConfigRegistry
+    ) -> None:
+        ctx = make_ctx()
+        llm_override(config, ctx.space_id)  # embedding.model_alias 默认是 embed
+        gateway = FakeGateway()
+        client = SqlLLMClient(
+            "http://gateway.test",
+            db=db,
+            config=config,
+            settings=SimpleNamespace(gateway_embed_model="text-embedding-v3"),
+            gateway=gateway,
+            probe_on_startup=False,
+            cache_size=4,
+        )
+        vectors = await client.embed(ctx, ["有理数的乘方"], purpose=EmbedPurpose.DOCUMENT)
+        assert len(vectors) == 1
+        assert gateway.embed_calls, "gateway embed must be called"
+        assert gateway.embed_calls[0]["model"] == "text-embedding-v3"
+
 
 # ===================================================================== Rubric
 class BoomLLM:

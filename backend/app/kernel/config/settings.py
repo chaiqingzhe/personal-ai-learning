@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     gateway_base_url: str = ""
     gateway_api_key: str = ""
     gateway_default_model: str = ""
+    #: 网关真实向量模型名（如 ``text-embedding-v3``）。``llm.embedding.model_alias``
+    #: 的默认值 ``embed`` 不是模型名，``LLMClient`` 会映射到这个值；留空则保留
+    #: 别名原样发给网关（由网关报错，便于运维发现漏配）。
+    gateway_embed_model: str = ""
     # Process-local ``GET /v1/models`` cache TTL in seconds (0 disables caching).
     gateway_models_ttl_s: int = 60
 

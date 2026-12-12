@@ -12,6 +12,7 @@ import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -1163,6 +1164,81 @@ class TestLLMClient:
             probe_on_startup=True,
         )
         await client.startup()  # must not raise
+
+    # ------------------------------------------------------------------
+    # 2026-12-12 修复：默认档位别名不是真实模型名，直接外发会被网关 400
+    # ------------------------------------------------------------------
+
+    def test_builtin_alias_is_resolved_to_default_model(self) -> None:
+        settings = SimpleNamespace(gateway_default_model="qwen-plus")
+        client = SqlLLMClient(
+            "http://gateway.test",
+            settings=settings,
+            gateway=FakeGateway(),
+            probe_on_startup=False,
+        )
+        assert client._model_name("tutor_economy") == "qwen-plus"
+        assert client._model_name("tutor_lite") == "qwen-plus"
+
+    def test_real_model_name_is_kept(self) -> None:
+        settings = SimpleNamespace(gateway_default_model="qwen-plus")
+        client = SqlLLMClient(
+            "http://gateway.test",
+            settings=settings,
+            gateway=FakeGateway(),
+            probe_on_startup=False,
+        )
+        assert client._model_name("qwen-max") == "qwen-max"
+
+    def test_custom_name_is_kept_even_with_default(self) -> None:
+        settings = SimpleNamespace(gateway_default_model="qwen-plus")
+        client = SqlLLMClient(
+            "http://gateway.test",
+            settings=settings,
+            gateway=FakeGateway(),
+            probe_on_startup=False,
+        )
+        assert client._model_name("internal-llm-7b") == "internal-llm-7b"
+
+    def test_alias_is_kept_without_default_model(self) -> None:
+        client = SqlLLMClient(
+            "http://gateway.test",
+            gateway=FakeGateway(),
+            probe_on_startup=False,
+        )
+        assert client._model_name("tutor_economy") == "tutor_economy"
+
+    def test_probed_model_name_wins_over_default(self) -> None:
+        settings = SimpleNamespace(gateway_default_model="qwen-plus")
+        client = SqlLLMClient(
+            "http://gateway.test",
+            settings=settings,
+            gateway=FakeGateway(),
+            probe_on_startup=False,
+        )
+        client._gateway_state["models"] = ("tutor_economy",)
+        assert client._model_name("tutor_economy") == "tutor_economy"
+
+    async def test_chat_sends_resolved_model_to_gateway(
+        self, db, config: ConfigRegistry
+    ) -> None:
+        ctx = make_ctx()
+        llm_override(config, ctx.space_id)  # model_alias = tutor_main（档位别名）
+        gateway = FakeGateway()
+        client = SqlLLMClient(
+            "http://gateway.test",
+            db=db,
+            config=config,
+            settings=SimpleNamespace(gateway_default_model="qwen-plus"),
+            gateway=gateway,
+            probe_on_startup=False,
+            cache_size=4,
+        )
+        await client.chat(
+            ctx, [Message(role="user", content="解释导数")], task_type=TaskType.TUTOR_MAIN
+        )
+        assert gateway.calls, "gateway must be called"
+        assert gateway.calls[0]["model"] == "qwen-plus"
 
 
 # ===================================================================== Rubric

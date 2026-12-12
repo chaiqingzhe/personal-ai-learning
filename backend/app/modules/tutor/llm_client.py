@@ -99,6 +99,14 @@ EMBED_BATCH_CACHE_SIZE = 8
 #: Cheap tier alias used when a space is over its monthly budget.
 DEFAULT_DEGRADE_ALIAS = "tutor_lite"
 
+#: 配置里的「任务档位别名」——不是网关真实模型名，必须映射后再发出。
+#: ``defaults.json`` 的 ``llm.model_alias`` / ``fallback_alias`` 就是这些值；
+#: 直接当 ``model`` 发给 OpenAI 兼容网关会被拒（DashScope 返回 400，
+#: 落成 ``llm_bad_request``，学生侧表现为「AI 全部不可用」）。
+BUILTIN_MODEL_ALIASES: frozenset[str] = frozenset(
+    {"default", "tutor_main", "tutor_economy", "tutor_quality", "tutor_lite"}
+)
+
 #: 未注册 ``EgressPolicy``（独立单测 / platform 未启动）时只告警一次。
 _EGRESS_FALLBACK_WARNED = False
 
@@ -1203,6 +1211,30 @@ class SqlLLMClient(LLMClient):
         ).hexdigest()
         return f"{space_id}:{alias}:{digest}"
 
+    def _model_name(self, alias: str) -> str:
+        """把配置里的档位别名解析成网关真实模型名。
+
+        ``space_llm_config.model_alias`` 允许直接写真实模型名（如 ``qwen-plus``，
+        能在 ``/v1/models`` 探测结果里查到）；但 ``defaults.json`` 给的是任务档位
+        别名（``tutor_economy`` 等），不是模型名——旧代码原样发给 OpenAI 兼容网关，
+        DashScope 直接回 400 ``llm_bad_request``，学生侧看到「AI 服务暂时不可用」。
+        规则：探测到的模型列表里有 → 原样用；是内置档位别名 → 用
+        ``APP_GATEWAY_DEFAULT_MODEL``；其余自定义名字 → 原样（交给网关注验）。
+        """
+
+        name = (alias or "").strip()
+        default = ""
+        if self.settings is not None:
+            default = str(getattr(self.settings, "gateway_default_model", "") or "").strip()
+        if not name:
+            return default or name
+        models = tuple(self._gateway_state.get("models") or ())
+        if name in models:
+            return name
+        if default and name in BUILTIN_MODEL_ALIASES:
+            return default
+        return name
+
     async def _call_alias(
         self,
         *,
@@ -1216,11 +1248,12 @@ class SqlLLMClient(LLMClient):
         request_id: str,
     ) -> LLMResponse:
         schema = json_schema
+        model = self._model_name(alias)
         attempt = 0
         while True:
             try:
                 response = await self._gateway.chat(
-                    model=alias,
+                    model=model,
                     messages=[
                         {"role": message.role, "content": message.content}
                         for message in messages

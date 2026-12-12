@@ -81,6 +81,11 @@ logger = logging.getLogger(__name__)
 MAX_GENERATE_ATTEMPTS = 2
 RAW_EXCERPT = 400
 
+#: 大纲 JSON 通常 1.5k–3k tokens；沿用空间默认 800 会被截断，落成
+#: ``outline_unparseable``（2026-12-12 初中空间实测：模型答了 36s 但 JSON 半截）。
+#: 这里显式要一个足够的上限，qwen-plus 等模型均支持 ≥4k 输出。
+OUTLINE_MAX_TOKENS = 4096
+
 #: A node counts as "already mastered" only with at least two independent
 #: evidence samples (the estimator's provisional threshold) and a posterior at
 #: or above this probability. One lucky answer must not skip a prerequisite.
@@ -1014,7 +1019,11 @@ class CurriculumService:
         last_error: Exception | None = None
         for attempt in range(1, MAX_GENERATE_ATTEMPTS + 1):
             response = await llm.chat(
-                ctx, messages, task_type=TaskType.QUESTION_GEN, temperature=0.2
+                ctx,
+                messages,
+                task_type=TaskType.QUESTION_GEN,
+                temperature=0.2,
+                max_tokens=OUTLINE_MAX_TOKENS,
             )
             last_raw = response.content or ""
             try:

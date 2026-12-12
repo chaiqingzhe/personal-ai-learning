@@ -20,7 +20,7 @@ from app.kernel.db.database import Database
 from app.modules.attempts.contracts import KnowledgeStateService, KnowledgeStateView
 from app.modules.curriculum.models import CurriculumTopic
 from app.modules.curriculum.schemas import TopicCreateRequest
-from app.modules.curriculum.service import CurriculumService
+from app.modules.curriculum.service import OUTLINE_MAX_TOKENS, CurriculumService
 from app.modules.knowledge.contracts import KnowledgeGraphWriter
 
 
@@ -53,8 +53,10 @@ class StubLLM:
     def __init__(self, contents: list[str]) -> None:
         self._contents = contents
         self.calls = 0
+        self.kwargs: list[dict[str, Any]] = []
 
     async def chat(self, ctx: RequestContext, messages: Any, **kwargs: Any) -> LLMResponse:
+        self.kwargs.append(dict(kwargs))
         content = self._contents[min(self.calls, len(self._contents) - 1)]
         self.calls += 1
         return LLMResponse(
@@ -210,6 +212,23 @@ async def test_materialize_persists_node_map(db: Database) -> None:
         row = await session.get(CurriculumTopic, topic_id)
         assert row is not None
         assert row.node_map == {code: str(writer.ids[code]) for code in ("a", "b")}
+
+
+async def test_generate_outline_asks_for_long_output_budget(db: Database) -> None:
+    """初中空间默认 800 tokens 会把大纲 JSON 截断成 ``outline_unparseable``。"""
+
+    svc, _writer = build(db)
+    context = ctx()
+    topic = await svc.create_topic(
+        context,
+        TopicCreateRequest(title="测试主题", stage_tag="middle", subject="math"),
+    )
+    capture = StubLLM([outline_payload()])
+    assert svc._services is not None  # noqa: SLF001 - 测试用注册表
+    svc._services.swap(LLMClient, capture)  # noqa: SLF001
+    await svc.generate_outline(context, topic.id)
+    assert capture.kwargs
+    assert capture.kwargs[0]["max_tokens"] == OUTLINE_MAX_TOKENS
 
 
 async def test_rematerialize_replaces_map_with_stable_ids(db: Database) -> None:

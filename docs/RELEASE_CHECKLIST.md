@@ -232,3 +232,16 @@
 | CI 首推未绿 | ✅（历史） | 上一提交 `4148ea5` 已全绿（run 48928579551，7/7）；本轮改动待重新推一次 CI |
 
 **仍不闭合、需外部条件或用户决策的（诚实清单）**：46 册教材目录无合法免费文字源（#11 人教《信息科技》/#19《数据结构题集》需购买）；导出 JSON 无重新导入 API；告警通道需线上填真实 webhook；`/metrics` 仅验证 SQL 条数未测 PG 延迟；S1 只覆盖 `Settings` 构造路径；题库仍有 868 条 pending / 776 条 rejected 待人工复核；pgvector 与 KT 库未接；未成年人合规口径待用户确认。
+
+## AB 合并整改结果（2026-12-12 第二轮：AI 接线收口）
+
+学生视角走查（`gap_fix/student_walk/学生视角差距清单_20261212.md`）暴露的「AI 看着配好了、实际不可用」问题，本轮修完并实测。
+
+| 差距 | 状态 | 结果 / 证据 |
+|---|---|---|
+| 默认空间把档位别名 `tutor_economy`/`tutor_lite` 当模型名发给网关 | ✅ 关闭 | `SqlLLMClient._model_name()`：真实模型名（`/v1/models` 探测列表内）原样、内置档位别名→`APP_GATEWAY_DEFAULT_MODEL`、自定义名原样；`test_tutor.py` 新增 6 条（129 passed）；**实测初中空间「生成大纲」由 0.7s 422 `llm_bad_request` 变为 200 / 25 节点 / model=qwen-plus** |
+| 大纲 JSON 被 800 tokens 截断 → `outline_unparseable` | ✅ 关闭 | `curriculum._ask_model` 显式 `max_tokens=OUTLINE_MAX_TOKENS(4096)`；`test_curriculum_path.py::test_generate_outline_asks_for_long_output_budget`；实测服务端 33.4s 成功 |
+| 前端大纲请求 20s 主动 abort（服务端要 30–40s） | ✅ 关闭 | `generateOutline()` 传 `timeoutMs: 90_000`；`api.timeout.test.ts` 2 条；vitest 通过 |
+| CI 因 CI 注入 `APP_JWT_SECRET` 导致 S1 两条用例误红 | ✅ 关闭 | `test_config.py` 先 `monkeypatch.delenv`；run **48971987741 7/7 绿**（backend 2022 passed、边界 0 违规） |
+
+**本轮仍未闭合**：`embed` 别名的向量模型无默认映射（直连第三方需显式配）；大纲生成仍是同步长请求（33s），未做成异步任务；`qwen-turbo` 回退同映射到默认模型，降级不再换更便宜的模型（只换熔断键）。

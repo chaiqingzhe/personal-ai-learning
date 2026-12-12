@@ -88,7 +88,13 @@ export function createTopic(payload: CreateTopicPayload): Promise<CurriculumTopi
 }
 
 export function generateOutline(topicId: string): Promise<Outline> {
-  return api.post<Outline>(`/curriculum/topics/${encodeURIComponent(topicId)}/generate`);
+  // 大纲是一次真模型调用（实测 30–40s），默认 20s 会被前端主动 abort，
+  // 用户只看到「请求超时」。给足 90s，并保持与后端网关超时一致。
+  return api.post<Outline>(
+    `/curriculum/topics/${encodeURIComponent(topicId)}/generate`,
+    undefined,
+    { timeoutMs: 90_000 },
+  );
 }
 
 export function materializeTopic(topicId: string): Promise<MaterializeResult> {

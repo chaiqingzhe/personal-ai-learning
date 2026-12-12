@@ -135,7 +135,7 @@ CI 的绿灯覆盖不到这些（head 不校验、迁移只查 7 张表、compos
 3. **告警通道需要线上配置**：脚本/单元已就绪，但 `HEARTBEAT_URL`、`NOTIFY_WEBHOOK_URL`、`APP_ALERTS_NOTIFY_COMMAND` 要在服务器 `.env` 里填真实值，否则告警只进 journal，不会真的发出去。
 4. **N+1 指标测试锁的是 SQL 条数，不是真实 PG 延迟**：本机 SQLite 下断言 ≤3 条；线上 PG 仍需一次压测复核（本轮无 PG 环境）。
 5. **S1 的 prod 校验只覆盖 `Settings` 构造路径**：若有代码绕过 `Settings` 直连 JWT 库，不受该校验约束（当前仓库无此路径）。
-6. **直连第三方 OpenAI 兼容端点时没有别名映射**：默认空间模型别名 `tutor_quality`/`tutor_lite` 只对自建网关有意义；直连 DashScope/DeepSeek 时须把空间配置（`PUT /api/v1/tutor/llm/config`，设置页同一个）改成真实模型名（如 `qwen-plus`），否则网关返回 400、导师降级为友好失败（`llm_bad_request`）。本机已改为 `qwen-plus` / 回退 `qwen-turbo` 并实测 `reply_source=llm`。
+6. **别名映射只覆盖内置档位**（2026-12-12 第二轮已修主路径）：`SqlLLMClient` 现在会先解析模型名——探测到的真实模型（如 `qwen-plus`）原样使用；内置档位别名（`default`/`tutor_main`/`tutor_economy`/`tutor_quality`/`tutor_lite`）映射到 `APP_GATEWAY_DEFAULT_MODEL`。仍存在的限制：①非内置的自定义别名不会自动映射（需在空间配置里写真实模型名）；②`embed` 别名的向量模型仍无默认映射，直连第三方时需显式配置，否则嵌入调用 400。
 7. **第三方模型未进 pricing 表**：`llm/cost` 会显示 `unpriced_calls > 0`、`cost_credits=null`；预算上限仍按调用次数/类目统计，不影响调用与熔断，但金额口径暂不可用。
 8. **邀请邮件会在 dev 环境真发信（已加护栏）**：`APP_SMTP_*` 配齐后，任何调用邀请接口的真实请求都会真发信。2026-12-12 因测试夹具用 `*@example.com` 建邀请、pytest 又读到了 `.env` 的真实授权码，产生约 60 封退信。现三层护栏：①`env=test` 时 `build_email_sender` 直接返回 `NullEmailSender`；②`SmtpEmailSender` 对 RFC 2606 保留域名（`example.com/.org/.net`、`invalid`、`localhost`、`test`）在建立 SMTP 连接前就跳过；③`tests/conftest.py` 用 `_env_file=None` 让测试完全忽略 `.env`。仍保留的风险：dev 环境给真实但写错的邮箱发信仍会退信，演示前请确认收件地址。
 

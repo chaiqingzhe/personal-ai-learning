@@ -527,6 +527,8 @@ def test_cli_end_to_end_subprocess(tmp_path: Path) -> None:
         cwd=BACKEND_ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=120,
     )
     assert snap.returncode == 0, snap.stderr
@@ -551,6 +553,8 @@ def test_cli_end_to_end_subprocess(tmp_path: Path) -> None:
         cwd=BACKEND_ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=120,
     )
     assert completed.returncode == 0, completed.stderr
@@ -578,6 +582,8 @@ def test_cli_end_to_end_subprocess(tmp_path: Path) -> None:
         cwd=BACKEND_ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=120,
     )
     assert broken.returncode == 2
@@ -598,6 +604,8 @@ def test_cli_end_to_end_subprocess(tmp_path: Path) -> None:
         cwd=BACKEND_ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=120,
     )
     assert missing.returncode == 2

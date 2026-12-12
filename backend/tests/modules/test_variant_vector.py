@@ -1236,6 +1236,9 @@ async def test_vector_candidates_stay_inside_space(db, config: ConfigRegistry) -
         name="b.md",
         start=base,
     )
+    # 这些用例只关心向量路；关键词路已改成 n-gram 词项召回，"space" 这类常见英文
+    # 词会命中合成语料，让融合结果混入关键词路。故显式关掉关键词路。
+    config.set_override(space_a, "retrieval", {"keyword_limit": 0})
     retrieval = HybridRetrievalService(db, config)
     result = await retrieval.search_with_meta(
         _ctx(space_a),
@@ -1320,7 +1323,7 @@ async def test_vector_candidate_cap_truncation_is_reported(
     config.set_override(
         space_id,
         "retrieval",
-        {"vector_candidate_cap": 4, "vector_candidate_batch_size": 2},
+        {"vector_candidate_cap": 4, "vector_candidate_batch_size": 2, "keyword_limit": 0},
     )
     retrieval = HybridRetrievalService(db, config)
 

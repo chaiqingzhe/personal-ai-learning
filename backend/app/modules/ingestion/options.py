@@ -34,6 +34,8 @@ DEFAULT_RETRIEVAL: dict[str, Any] = {
     "prompt_version": "v1",
     "cache_size": 128,
     "vector_enabled": True,
+    "vector_portable_max_chunks": 5000,
+    "vector_portable_skip_over_cap": True,
     "min_query_chars": 1,
 }
 

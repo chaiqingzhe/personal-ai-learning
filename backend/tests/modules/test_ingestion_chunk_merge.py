@@ -156,3 +156,17 @@ def test_bbox_comes_from_first_line_of_merged_paragraph() -> None:
     assert len(drafts) == 1
     assert drafts[0].source_bbox == (1.0, 2.0, 3.0, 4.0)
     assert drafts[0].locator_precision == "bbox"
+
+
+def test_chunk_title_uses_document_name_not_a_noise_heading() -> None:
+    """本地 PDF 的首个 heading 常是水印行（如「网」），不能拿它当 chunk 标题。
+
+    标题会进关键词检索的 LIKE 条件和引用展示，必须是稳定的文档名。
+    """
+
+    from app.modules.ingestion.pipeline import _document_title
+
+    nodes = [_node("h", "网", node_type="heading"), _node("t", "正文第一段。")]
+    assert _document_title(nodes, "世界历史九年级上册.pdf") == "世界历史九年级上册.pdf"
+    assert _document_title([], "书名.pdf") == "书名.pdf"
+    assert len(_document_title([], "x" * 600)) == 512

@@ -1911,9 +1911,16 @@ def _node_to_payload(node: DocNode) -> dict[str, Any]:
 
 
 def _document_title(nodes: list[DocNode], fallback: str) -> str:
-    for node in nodes:
-        if node.node_type == "heading" and node.content.strip():
-            return node.content.strip()[:512]
+    """Chunk 标题一律用文档名（``source_documents.name``）。
+
+    早先用「第一个 heading 节点的文本」猜标题，但本地 PDF 解析把每行文本都
+    当成一个 node（叠加水印/页眉），猜出来的常是「网」「SHIJIE LISHI」这类
+    噪声，写进 ``knowledge_chunks.title`` 后既污染关键词检索（标题路 LIKE），
+    又让引用显示成无意义字符串。文档名（书名 + 册次）才是稳定的出处标识；
+    章节标题仍然保留在 chunk 正文里，信息不丢。
+    """
+
+    del nodes  # 保留签名，避免调用点大改；标题不再从节点猜。
     return fallback[:512]
 
 

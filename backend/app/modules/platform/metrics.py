@@ -54,7 +54,20 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import Column, DateTime, Float, Integer, MetaData, String, Table, Uuid, func, select
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Float,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Uuid,
+    func,
+    literal,
+    select,
+    union_all,
+)
 
 from app.kernel.db.database import Database
 
@@ -323,6 +336,256 @@ async def _rows(db: Database, statement: Any) -> list[Any]:
         return list((await session.execute(statement)).all())
 
 
+# ---------------------------------------------------------------------------
+# one-session table snapshot (N+1: 12 条聚合 SQL → 1 个会话 / 2 条 SQL)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class TableSnapshot:
+    """一次 ``/metrics`` 采集所需的全部表聚合结果。"""
+
+    parse_last: datetime | None = None
+    parse_counts: Mapping[str, int] = field(default_factory=dict)
+    llm_counts: Mapping[str, int] = field(default_factory=dict)
+    agent_counts: Mapping[str, int] = field(default_factory=dict)
+    confirmation_counts: Mapping[str, int] = field(default_factory=dict)
+    llm_tokens: int = 0
+    llm_credits: float = 0.0
+    llm_unpriced: int = 0
+    llm_total: int = 0
+    llm_failed: int = 0
+    awaiting_approval: int = 0
+
+
+def _grouped(
+    rows: Iterable[tuple[str, str, int]], kind: str
+) -> dict[str, int]:
+    return {
+        str(status): int(count or 0)
+        for row_kind, status, count in rows
+        if row_kind == kind
+    }
+
+
+async def collect_table_snapshot(
+    db: Database, *, now: datetime | None = None
+) -> TableSnapshot:
+    """在**同一个 DB 会话**里跑两条聚合 SQL。
+
+    * SQL 1：一个 ``SELECT`` 里用标量子查询拿 worker 心跳 / LLM token、成本、
+      未计价数、窗口总数与失败数、待审批数；
+    * SQL 2：``UNION ALL`` 一次拿 parse_tasks / llm_call_logs / agent_tasks /
+      pending_confirmations 的按状态计数。
+
+    历史实现是 12 条独立 ``SELECT``（每条各开一个 session）；这里把采集压到
+    固定 2 条 SQL / 1 个会话，``/metrics`` 的整请求 SQL 预算 ≤ 3（含 ping）。
+    """
+
+    moment = now or datetime.now(UTC)
+    since = moment - timedelta(hours=24)
+    llm_window = LLM_CALL_LOGS.c.created_at >= since
+    agent_window = AGENT_TASKS.c.created_at >= since
+    aggregate = select(
+        select(func.max(PARSE_TASKS.c.updated_at)).scalar_subquery(),
+        select(
+            func.coalesce(
+                func.sum(
+                    LLM_CALL_LOGS.c.input_tokens + LLM_CALL_LOGS.c.output_tokens
+                ),
+                0,
+            )
+        )
+        .where(llm_window)
+        .scalar_subquery(),
+        select(func.coalesce(func.sum(LLM_CALL_LOGS.c.cost_credits), 0))
+        .where(llm_window)
+        .scalar_subquery(),
+        select(func.count())
+        .where(llm_window, LLM_CALL_LOGS.c.cost_credits.is_(None))
+        .scalar_subquery(),
+        select(func.count()).where(llm_window).scalar_subquery(),
+        select(func.count())
+        .where(llm_window, LLM_CALL_LOGS.c.status != "ok")
+        .scalar_subquery(),
+        select(func.count())
+        .where(AGENT_TASKS.c.status == "awaiting_approval")
+        .scalar_subquery(),
+    )
+    grouped = union_all(
+        select(
+            literal("parse").label("kind"),
+            PARSE_TASKS.c.status.label("status"),
+            func.count().label("count"),
+        ).group_by(PARSE_TASKS.c.status),
+        select(
+            literal("llm").label("kind"),
+            LLM_CALL_LOGS.c.status.label("status"),
+            func.count().label("count"),
+        )
+        .where(llm_window)
+        .group_by(LLM_CALL_LOGS.c.status),
+        select(
+            literal("agent").label("kind"),
+            AGENT_TASKS.c.status.label("status"),
+            func.count().label("count"),
+        )
+        .where(agent_window)
+        .group_by(AGENT_TASKS.c.status),
+        select(
+            literal("confirmation").label("kind"),
+            PENDING_CONFIRMATIONS.c.status.label("status"),
+            func.count().label("count"),
+        ).group_by(PENDING_CONFIRMATIONS.c.status),
+    )
+    async with db.session() as session:
+        values = (await session.execute(aggregate)).one()
+        count_rows = (await session.execute(grouped)).all()
+
+    return TableSnapshot(
+        parse_last=values[0],
+        llm_tokens=int(values[1] or 0),
+        llm_credits=float(values[2] or 0),
+        llm_unpriced=int(values[3] or 0),
+        llm_total=int(values[4] or 0),
+        llm_failed=int(values[5] or 0),
+        awaiting_approval=int(values[6] or 0),
+        parse_counts=_grouped(count_rows, "parse"),
+        llm_counts=_grouped(count_rows, "llm"),
+        agent_counts=_grouped(count_rows, "agent"),
+        confirmation_counts=_grouped(count_rows, "confirmation"),
+    )
+
+
+def _worker_families(
+    snapshot: TableSnapshot, moment: datetime
+) -> tuple[Family, ...]:
+    last = snapshot.parse_last
+    age = -1.0
+    if last is not None:
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=UTC)
+        age = (moment - last).total_seconds()
+    last_epoch = _epoch(last)
+    counts = sorted(snapshot.parse_counts.items())
+    return (
+        Family(
+            "platform_worker_last_scan_timestamp_seconds",
+            "gauge",
+            "worker 最近一次推进 parse_tasks 的时间（epoch 秒）。",
+            (Sample("platform_worker_last_scan_timestamp_seconds", last_epoch),),
+        ),
+        Family(
+            "platform_worker_heartbeat_age_seconds",
+            "gauge",
+            "距 worker 上次推进的秒数；-1 表示从未推进。",
+            (Sample("platform_worker_heartbeat_age_seconds", round(age, 3)),),
+        ),
+        Family(
+            "platform_parse_tasks",
+            "gauge",
+            "parse_tasks 当前按状态计数。",
+            tuple(
+                Sample("platform_parse_tasks", count, {"status": status})
+                for status, count in counts
+            ),
+        ),
+    )
+
+
+def _llm_families(snapshot: TableSnapshot) -> tuple[Family, ...]:
+    status_rows = sorted(snapshot.llm_counts.items())
+    return (
+        Family(
+            "platform_llm_calls_24h",
+            "gauge",
+            "最近 24h LLM 调用按状态计数。",
+            tuple(
+                Sample("platform_llm_calls_24h", count, {"status": status})
+                for status, count in status_rows
+            ),
+        ),
+        Family(
+            "platform_llm_tokens_24h",
+            "gauge",
+            "最近 24h LLM 输入+输出 token 总量。",
+            (Sample("platform_llm_tokens_24h", snapshot.llm_tokens),),
+        ),
+        Family(
+            "platform_llm_cost_credits_24h",
+            "gauge",
+            "最近 24h 已计价 LLM 成本（credits）。",
+            (Sample("platform_llm_cost_credits_24h", snapshot.llm_credits),),
+        ),
+        Family(
+            "platform_llm_unpriced_calls_24h",
+            "gauge",
+            "最近 24h 未计价（cost_credits IS NULL）的调用数。",
+            (Sample("platform_llm_unpriced_calls_24h", snapshot.llm_unpriced),),
+        ),
+    )
+
+
+def _agent_families(snapshot: TableSnapshot) -> tuple[Family, ...]:
+    status_counts = dict(snapshot.agent_counts)
+    task_total = sum(status_counts.values())
+    task_failed = status_counts.get("failed", 0) + status_counts.get(
+        "audit_failed", 0
+    )
+    denominator = task_total + snapshot.llm_total
+    ratio = (
+        (task_failed + snapshot.llm_failed) / denominator if denominator else 0.0
+    )
+    return (
+        Family(
+            "platform_agent_tasks_24h",
+            "gauge",
+            "最近 24h agent_tasks 按状态计数。",
+            tuple(
+                Sample("platform_agent_tasks_24h", count, {"status": status})
+                for status, count in sorted(status_counts.items())
+            ),
+        ),
+        Family(
+            "platform_errors_24h",
+            "gauge",
+            "最近 24h 失败来源计数（source=agent_task / llm_call）。",
+            (
+                Sample("platform_errors_24h", task_failed, {"source": "agent_task"}),
+                Sample(
+                    "platform_errors_24h",
+                    snapshot.llm_failed,
+                    {"source": "llm_call"},
+                ),
+            ),
+        ),
+        Family(
+            "platform_error_ratio_24h",
+            "gauge",
+            "最近 24h 失败数 / 总执行数（无样本时为 0）。",
+            (Sample("platform_error_ratio_24h", round(ratio, 6)),),
+        ),
+        Family(
+            "platform_confirmations",
+            "gauge",
+            "pending_confirmations 当前按状态计数。",
+            tuple(
+                Sample(
+                    "platform_confirmations",
+                    count,
+                    {"status": status},
+                )
+                for status, count in sorted(snapshot.confirmation_counts.items())
+            ),
+        ),
+        Family(
+            "platform_workflow_awaiting_approval",
+            "gauge",
+            "当前停在 awaiting_approval 的工作流步骤数（可 resume 的断点）。",
+            (Sample("platform_workflow_awaiting_approval", snapshot.awaiting_approval),),
+        ),
+    )
+
+
+
 async def collect_db(db: Database) -> tuple[Family, ...]:
     """``platform_db_up`` + ping latency; a broken DB reports 0, never raises."""
 
@@ -375,108 +638,15 @@ async def collect_worker(db: Database, *, now: datetime | None = None) -> tuple[
     """Worker heartbeat = newest ``parse_tasks.updated_at`` (P0-14)."""
 
     moment = now or datetime.now(UTC)
-    last = await _scalar(db, select(func.max(PARSE_TASKS.c.updated_at)))
-    age = -1.0
-    if last is not None:
-        if last.tzinfo is None:
-            last = last.replace(tzinfo=UTC)
-        age = (moment - last).total_seconds()
-    last_epoch = _epoch(last)
-    counts = await _rows(
-        db,
-        select(PARSE_TASKS.c.status, func.count()).group_by(PARSE_TASKS.c.status),
-    )
-    return (
-        Family(
-            "platform_worker_last_scan_timestamp_seconds",
-            "gauge",
-            "worker 最近一次推进 parse_tasks 的时间（epoch 秒）。",
-            (Sample("platform_worker_last_scan_timestamp_seconds", last_epoch),),
-        ),
-        Family(
-            "platform_worker_heartbeat_age_seconds",
-            "gauge",
-            "距 worker 上次推进的秒数；-1 表示从未推进。",
-            (Sample("platform_worker_heartbeat_age_seconds", round(age, 3)),),
-        ),
-        Family(
-            "platform_parse_tasks",
-            "gauge",
-            "parse_tasks 当前按状态计数。",
-            tuple(
-                Sample("platform_parse_tasks", int(count or 0), {"status": str(status)})
-                for status, count in counts
-            ),
-        ),
-    )
+    snapshot = await collect_table_snapshot(db, now=moment)
+    return _worker_families(snapshot, moment)
 
 
 async def collect_llm(db: Database, *, now: datetime | None = None) -> tuple[Family, ...]:
     """LLM call counts / tokens / credits over the trailing 24h (P0-14)."""
 
-    moment = now or datetime.now(UTC)
-    since = moment - timedelta(hours=24)
-    window = LLM_CALL_LOGS.c.created_at >= since
-    status_rows = await _rows(
-        db,
-        select(LLM_CALL_LOGS.c.status, func.count())
-        .where(window)
-        .group_by(LLM_CALL_LOGS.c.status),
-    )
-    tokens = (
-        await _scalar(
-            db,
-            select(
-                func.coalesce(
-                    func.sum(
-                        LLM_CALL_LOGS.c.input_tokens + LLM_CALL_LOGS.c.output_tokens
-                    ),
-                    0,
-                )
-            ).where(window),
-        )
-        or 0
-    )
-    credits = (
-        await _scalar(db, select(func.coalesce(func.sum(LLM_CALL_LOGS.c.cost_credits), 0)).where(window))
-        or 0
-    )
-    unpriced = (
-        await _scalar(
-            db,
-            select(func.count()).where(window, LLM_CALL_LOGS.c.cost_credits.is_(None)),
-        )
-        or 0
-    )
-    return (
-        Family(
-            "platform_llm_calls_24h",
-            "gauge",
-            "最近 24h LLM 调用按状态计数。",
-            tuple(
-                Sample("platform_llm_calls_24h", int(count or 0), {"status": str(status)})
-                for status, count in status_rows
-            ),
-        ),
-        Family(
-            "platform_llm_tokens_24h",
-            "gauge",
-            "最近 24h LLM 输入+输出 token 总量。",
-            (Sample("platform_llm_tokens_24h", int(tokens)),),
-        ),
-        Family(
-            "platform_llm_cost_credits_24h",
-            "gauge",
-            "最近 24h 已计价 LLM 成本（credits）。",
-            (Sample("platform_llm_cost_credits_24h", float(credits)),),
-        ),
-        Family(
-            "platform_llm_unpriced_calls_24h",
-            "gauge",
-            "最近 24h 未计价（cost_credits IS NULL）的调用数。",
-            (Sample("platform_llm_unpriced_calls_24h", int(unpriced)),),
-        ),
-    )
+    snapshot = await collect_table_snapshot(db, now=now)
+    return _llm_families(snapshot)
 
 
 async def collect_agent_activity(
@@ -486,91 +656,8 @@ async def collect_agent_activity(
 ) -> tuple[Family, ...]:
     """Agent task status split, error ratio, approval backlog, parked workflows."""
 
-    moment = now or datetime.now(UTC)
-    since = moment - timedelta(hours=24)
-    window = AGENT_TASKS.c.created_at >= since
-    task_rows = await _rows(
-        db,
-        select(AGENT_TASKS.c.status, func.count()).where(window).group_by(AGENT_TASKS.c.status),
-    )
-    llm_total = (
-        await _scalar(db, select(func.count()).where(LLM_CALL_LOGS.c.created_at >= since))
-        or 0
-    )
-    llm_failed = (
-        await _scalar(
-            db,
-            select(func.count()).where(
-                LLM_CALL_LOGS.c.created_at >= since,
-                LLM_CALL_LOGS.c.status != "ok",
-            ),
-        )
-        or 0
-    )
-    status_counts = {str(status): int(count or 0) for status, count in task_rows}
-    task_total = sum(status_counts.values())
-    task_failed = status_counts.get("failed", 0) + status_counts.get("audit_failed", 0)
-    denominator = task_total + int(llm_total)
-    ratio = (task_failed + int(llm_failed)) / denominator if denominator else 0.0
-
-    confirmation_rows = await _rows(
-        db,
-        select(PENDING_CONFIRMATIONS.c.status, func.count()).group_by(
-            PENDING_CONFIRMATIONS.c.status
-        ),
-    )
-    awaiting = (
-        await _scalar(
-            db,
-            select(func.count()).where(AGENT_TASKS.c.status == "awaiting_approval"),
-        )
-        or 0
-    )
-    return (
-        Family(
-            "platform_agent_tasks_24h",
-            "gauge",
-            "最近 24h agent_tasks 按状态计数。",
-            tuple(
-                Sample("platform_agent_tasks_24h", count, {"status": status})
-                for status, count in sorted(status_counts.items())
-            ),
-        ),
-        Family(
-            "platform_errors_24h",
-            "gauge",
-            "最近 24h 失败来源计数（source=agent_task / llm_call）。",
-            (
-                Sample("platform_errors_24h", task_failed, {"source": "agent_task"}),
-                Sample("platform_errors_24h", int(llm_failed), {"source": "llm_call"}),
-            ),
-        ),
-        Family(
-            "platform_error_ratio_24h",
-            "gauge",
-            "最近 24h 失败数 / 总执行数（无样本时为 0）。",
-            (Sample("platform_error_ratio_24h", round(ratio, 6)),),
-        ),
-        Family(
-            "platform_confirmations",
-            "gauge",
-            "pending_confirmations 当前按状态计数。",
-            tuple(
-                Sample(
-                    "platform_confirmations",
-                    int(count or 0),
-                    {"status": str(status)},
-                )
-                for status, count in confirmation_rows
-            ),
-        ),
-        Family(
-            "platform_workflow_awaiting_approval",
-            "gauge",
-            "当前停在 awaiting_approval 的工作流步骤数（可 resume 的断点）。",
-            (Sample("platform_workflow_awaiting_approval", int(awaiting)),),
-        ),
-    )
+    snapshot = await collect_table_snapshot(db, now=now)
+    return _agent_families(snapshot)
 
 
 def collect_backup(state_path: str | None = None) -> tuple[Family, ...]:
@@ -612,7 +699,11 @@ async def collect_all(
     backup_state_path: str | None = None,
     now: datetime | None = None,
 ) -> str:
-    """Collect every family and render the exposition body (never raises)."""
+    """Collect every family and render the exposition body (never raises).
+
+    N+1 修复后整条 ``/metrics`` 只有 3 条 SQL：``collect_db`` 的 ping（1 条）+
+    ``collect_table_snapshot`` 的聚合（同一会话 2 条），全部表聚合共用这个快照。
+    """
 
     families: list[Family] = list(REQUEST_METRICS.families())
     families.extend(collect_modules(modules))
@@ -623,15 +714,15 @@ async def collect_all(
         families.append(
             Family("platform_db_up", "gauge", "数据库可达性：1=ok，0=不可用。", (Sample("platform_db_up", 0),))
         )
-    for coro in (
-        collect_worker(db, now=now),
-        collect_llm(db, now=now),
-        collect_agent_activity(db, now=now),
-    ):
-        try:
-            families.extend(await coro)
-        except Exception:  # noqa: BLE001 - one broken aggregate keeps the rest
-            continue
+    moment = now or datetime.now(UTC)
+    try:
+        snapshot = await collect_table_snapshot(db, now=moment)
+    except Exception:  # noqa: BLE001 - 表聚合失败只丢这组指标
+        snapshot = None
+    if snapshot is not None:
+        families.extend(_worker_families(snapshot, moment))
+        families.extend(_llm_families(snapshot))
+        families.extend(_agent_families(snapshot))
     return render_exposition(families)
 
 
@@ -642,12 +733,14 @@ __all__ = [
     "REQUEST_METRICS",
     "RequestMetrics",
     "Sample",
+    "TableSnapshot",
     "collect_agent_activity",
     "collect_all",
     "collect_backup",
     "collect_db",
     "collect_llm",
     "collect_modules",
+    "collect_table_snapshot",
     "collect_worker",
     "escape_label",
     "format_value",

@@ -2897,7 +2897,20 @@ class TestTutorAPI:
         assert payload["ok"] is True
         assert isinstance(payload["circuits"], dict)
 
-    def test_llm_cost_and_config(self, client) -> None:
+    def test_llm_cost_and_config(self, client, monkeypatch) -> None:
+        # Hermetic: this case must not depend on a live gateway. When a real
+        # APP_GATEWAY_API_KEY is configured the catalog becomes available and
+        # would reject the alias "tutor_main" with unknown_model; this test is
+        # about cost/config persistence, so force the catalog-unavailable path
+        # (same behaviour as CI / a machine without a gateway key).
+        from app.adapters.llm_gateway import ModelCatalog
+        from app.modules.tutor import api as tutor_api
+
+        async def _unavailable(request, *, force=False):
+            return ModelCatalog(available=False, reason="gateway_unreachable")
+
+        monkeypatch.setattr(tutor_api, "_models_catalog", _unavailable)
+
         headers = api_headers()
         cost = client.get("/api/v1/tutor/llm/cost?month=2026-12", headers=headers)
         assert cost.status_code == 200, cost.text

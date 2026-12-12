@@ -51,6 +51,13 @@ CONTRIBUTION_STATUSES = ("pending", "approved", "rejected")
 #: 变式关系类型（P2-3 / C-11）：同概念、换数字、迁移情境。
 VARIANT_TYPES = ("same_concept", "new_numbers", "transfer")
 
+#: 题目图片资源的种类（``question_assets``）：位图、表格截图、公式图片。
+ASSET_KINDS = ("image", "table", "latex")
+#: 绑定状态：已绑定（文件已落盘）／缺图（需配图）／待人工复核。
+ASSET_STATUSES = ("bound", "missing", "pending_review")
+#: 图片在题目中的角色：整页扫描图 / 题干图 / 选项图 / 解析图 / 需配图标记。
+ASSET_ROLES = ("page_image", "stem", "option", "solution", "needs_asset")
+
 
 def _utcnow() -> datetime:
     """Python-side UTC timestamp (keeps attributes loaded; DB default is a fallback)."""
@@ -263,6 +270,56 @@ class QuestionVariant(Base, CreatedAtOnly):
     )
 
 
+class QuestionAsset(Base, UtcTimestamps):
+    """题目 ↔ 图片资源绑定（一行 = 一张图在题目中的一次使用）。
+
+    与 ``questions`` 的关系是「附加资源」，不改变题目内容行：
+
+    * ``asset_kind`` —— 资源种类 :data:`ASSET_KINDS`（当前均为 ``image``）；
+    * ``status`` —— :data:`ASSET_STATUSES`：``bound`` 表示文件已落盘可下载，
+      ``missing`` 表示来源标注「该题需要配图但当前没有图」，``pending_review``
+      预留给人工复核；
+    * ``role`` —— :data:`ASSET_ROLES`，``page_image`` 为整页扫描图，
+      ``needs_asset`` 为缺图占位标记；
+    * ``storage_relpath`` —— 相对 ``backend/data/question_assets/`` 的路径
+      （``<sha[:2]>/<sha[:12]><ext>``），``missing`` 行为 NULL；
+    * ``source_ref`` —— 溯源 JSON（来源题库 asset/question/document id，或
+      缺图原因），只做记录、不参与查询。
+
+    ``sha256`` / ``status`` / ``question_id`` 建索引：按题取图、按哈希去重、
+    按状态统计缺图都走索引。
+    """
+
+    __tablename__ = "question_assets"
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    question_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("questions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    asset_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    role: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    storage_relpath: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mime: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    page_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bbox: Mapped[list[float] | None] = mapped_column(JSONB, nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source_ref: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+    __table_args__ = (
+        Index("ix_question_assets_question", "question_id"),
+        Index("ix_question_assets_sha256", "sha256"),
+        Index("ix_question_assets_status", "status"),
+    )
+
+
 class QuestionProfile(Base):
     """UQFP profile (profile JSONB + the V1 structured knowledge/quality fields).
 
@@ -465,6 +522,9 @@ class QuestionReviewEvent(Base, CreatedAtOnly):
 
 
 __all__ = [
+    "ASSET_KINDS",
+    "ASSET_ROLES",
+    "ASSET_STATUSES",
     "CONTRIBUTION_STATUSES",
     "QUESTION_GRADES",
     "QUESTION_SCOPES",
@@ -473,6 +533,7 @@ __all__ = [
     "QUESTION_TYPES",
     "CalibrationParam",
     "Question",
+    "QuestionAsset",
     "QuestionContribution",
     "QuestionProfile",
     "QuestionReviewEvent",

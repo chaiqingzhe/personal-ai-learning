@@ -374,3 +374,28 @@ class VariantForRetestOut(BaseModel):
     variant_type: str | None
     degraded: bool
     reason: str
+
+
+# --------------------------------------------------------------- 图片资源绑定
+class QuestionAssetOut(BaseModel):
+    """一题的一张图片资源；``missing`` 行没有可下载文件，``url`` 为 null。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    asset_kind: str
+    role: str | None
+    status: str
+    url: str | None
+    width: int | None
+    height: int | None
+    page_index: int | None
+    sha256: str | None
+
+
+class QuestionAssetListOut(BaseModel):
+    """``GET /api/v1/questions/{question_id}/assets`` 的响应体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[QuestionAssetOut]

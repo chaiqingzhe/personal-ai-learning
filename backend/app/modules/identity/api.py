@@ -12,11 +12,14 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.kernel.contracts.context import RequestContext
+from app.modules.identity.audit import AuditMeta
 from app.modules.identity.contracts import MembershipInfo
 from app.modules.identity.dependencies import (
     current_identity,
@@ -33,6 +36,7 @@ from app.modules.identity.schemas import (
     MeOut,
     MemberOut,
     MembershipOut,
+    PasswordChangeRequest,
     RefreshRequest,
     RegisterRequest,
     SpaceAccessOut,
@@ -76,6 +80,16 @@ def _token_out(pair: TokenPair) -> TokenOut:
     )
 
 
+def _audit_meta(request: Request) -> AuditMeta:
+    """收集审计需要的传输层信息（IP / UA / request_id）。"""
+
+    return AuditMeta(
+        ip=_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+        request_id=getattr(request.state, "request_id", None),
+    )
+
+
 # --------------------------------------------------------------------- auth
 
 
@@ -104,6 +118,7 @@ async def login(payload: LoginRequest, request: Request) -> TokenOut:
         email=payload.email,
         password=payload.password,
         ip=_client_ip(request),
+        meta=_audit_meta(request),
     )
     return _token_out(pair)
 
@@ -111,7 +126,9 @@ async def login(payload: LoginRequest, request: Request) -> TokenOut:
 @router.post("/auth/refresh", response_model=TokenOut, summary="刷新令牌（轮换）")
 async def refresh(payload: RefreshRequest, request: Request) -> TokenOut:
     service = get_identity_service(request)
-    pair = await service.refresh(payload.refresh_token)
+    pair = await service.refresh(
+        payload.refresh_token, meta=_audit_meta(request)
+    )
     return _token_out(pair)
 
 
@@ -132,6 +149,26 @@ async def logout(payload: LogoutRequest, request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post(
+    "/auth/password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="修改本人密码（成功后吊销全部 refresh token）",
+)
+async def change_password(
+    payload: PasswordChangeRequest,
+    request: Request,
+    ctx: RequestContext = Depends(current_identity),
+) -> Response:
+    service = get_identity_service(request)
+    await service.change_password(
+        ctx,
+        current_password=payload.current_password,
+        new_password=payload.new_password,
+        meta=_audit_meta(request),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/auth/me", response_model=MeOut, summary="当前用户 + 所属空间")
 async def me(
     request: Request,
@@ -144,6 +181,31 @@ async def me(
         spaces=[SpaceAccessOut.from_record(item) for item in spaces],
         current_space_id=ctx.space_id,
     )
+
+
+@router.get("/me/export", summary="导出本人全量个人数据（JSON 附件）")
+async def export_me(
+    request: Request,
+    ctx: RequestContext = Depends(current_identity),
+) -> Response:
+    service = get_identity_service(request)
+    payload = await service.export_personal_data(ctx, meta=_audit_meta(request))
+    body = json.dumps(payload, ensure_ascii=False, indent=2)
+    filename = f"personal-data-{ctx.user_id}.json"
+    return Response(
+        content=body,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.delete("/me", summary="删除本人个人数据并停用账号")
+async def delete_me(
+    request: Request,
+    ctx: RequestContext = Depends(current_identity),
+) -> dict[str, Any]:
+    service = get_identity_service(request)
+    return await service.delete_account(ctx, meta=_audit_meta(request))
 
 
 @router.post(
@@ -260,7 +322,11 @@ async def invite_member(
 ) -> InvitationOut:
     service = get_identity_service(request)
     record = await service.invite(
-        ctx, space_id, email=payload.email, role=payload.role
+        ctx,
+        space_id,
+        email=payload.email,
+        role=payload.role,
+        meta=_audit_meta(request),
     )
     return InvitationOut.from_record(record)
 
@@ -276,7 +342,9 @@ async def accept_invitation(
     ctx: RequestContext = Depends(current_identity),
 ) -> MembershipOut:
     service = get_identity_service(request)
-    info = await service.accept_invitation(ctx, payload.token)
+    info = await service.accept_invitation(
+        ctx, payload.token, meta=_audit_meta(request)
+    )
     return MembershipOut.from_info(info)
 
 

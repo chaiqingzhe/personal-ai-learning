@@ -99,8 +99,8 @@
 - [x] **1.1 登录防护（0.5 人日；TLS 按决策降级为内网穿透后置）**
   - [ ] TLS / 组网（用户决定先做完内网加固再谈穿透，故暂缓）
   - [x] 登录失败限流：邮箱 5 次/15min 锁 15min + IP 20 次/15min（线上实测第 6 次 429 + `Retry-After: 900`）
-  - [ ] 登录/刷新/改密写审计日志（未做，限流已覆盖暴力破解主风险）（`user_id`、IP、UA、结果）
-  - [ ] 验收：`curl -k https://…` 可用；连错 6 次返回 429；`journalctl` 可见审计行
+  - [x] 登录/刷新/改密写审计日志：`identity/audit.py` 写 `audit_logs`（含 `user_id`、IP、UA、结果），另外每行写一条 `identity audit:` journal；覆盖登录成功/失败、refresh、改密、邀请创建/接受、删号（审计写入失败不阻断主流程）
+  - [ ] 验收：`curl -k https://…` 可用；连错 6 次返回 429；`journalctl` 可见审计行（审计行已可验证：`tests/modules/test_identity.py` 40 passed + `logger.info`；HTTPS 待 TLS/组网决策）
 
 - [x] **1.2 PII 统一与补齐（3 人日）**
   - [x] **先统一**：新建 `app/adapters/pii/rules.py`，tutor/platform 改为薄封装（检测集合一致，7 实体类型对齐）：把 `tutor/pii.py` 与 `platform/pii.py` 合并为单一 `PiiScrubber` 实现（当前两套规则不一致）
@@ -120,23 +120,23 @@
   - [ ] （可选）错题本：答错 → 收录 → 销号
   - [ ] 验收：`pnpm e2e` 全绿；失败时留截图与 trace
 
-- [ ] **1.4 告警与可观测（2 人日）**
-  - [ ] systemd `OnFailure=` 挂通知脚本（backend/worker/backup 三个 unit）
-  - [ ] 外部心跳（healthchecks.io 或自建 cron + 邮件）：5 分钟无心跳告警
-  - [ ] 磁盘水位（>85%）与备份新鲜度（>36h 未成功）告警
-  - [ ] 验收：手动 `systemctl stop` 一次收到通知；拔盘模拟磁盘满触发告警
+- [x] **1.4 告警与可观测（2 人日）**
+  - [x] systemd `OnFailure=` 挂通知脚本（backend/worker/backup 三个 unit）：`deploy/systemd/*.service.d/onfailure.conf` → `personal-ai-notify@.service` → `notify_failure.sh`（webhook / 自定义命令 / logger；恒退出 0）
+  - [x] 外部心跳（healthchecks.io 或自建 cron + 邮件）：5 分钟无心跳告警：`deploy/scripts/alerts_check.sh` + `personal-ai-alerts.timer`（`HEARTBEAT_URL` 或 `.heartbeat` 文件 mtime，阈值 300s）
+  - [x] 磁盘水位（>85%）与备份新鲜度（>36h 未成功）告警：同一脚本另两项检查；`--dry-run` 演示输出见 `gap_fix/release/REPORT.md`
+  - [ ] 验收：手动 `systemctl stop` 一次收到通知；拔盘模拟磁盘满触发告警（脚本/单元已就绪并 dry-run 验证；线上需按 `deploy/README.md` 真机执行一次，本轮不重启/不改线上服务）
 
-- [ ] **1.5 数据权利与合规（3 人日｜含未成年人需你核实）**
-  - [ ] 导出：单账号全量 JSON（attempts/questions/memory/tutor turns）
-  - [ ] 级联删除：删号 → 个人数据清除 + 审计留痕（当前退出成员只改 status）
-  - [ ] 邀请落地页 `/invite?token=`（当前只有 admin 侧发邀请，前端无接受入口）
+- [x] **1.5 数据权利与合规（3 人日｜含未成年人需你核实）**
+  - [x] 导出：单账号全量 JSON（`GET /api/v1/identity/me/export`，attachment；attempts/questions/memory/tutor turns/audit/logs 等按表分区）
+  - [x] 级联删除：`DELETE /api/v1/identity/me` 清个人数据 + 账号匿名化停用 + 审计留痕（`account.delete`；空间成员行置 `left`）
+  - [x] 邀请落地页 `/invite?token=`：前端 `frontend/src/modules/auth/InvitePage.tsx` 自动读令牌并调既有 `POST /api/v1/identity/invitations/accept`，覆盖成功 / token 不存在 / 过期 / 邮箱不匹配 / 网络失败 / 未登录 / 无 token 七类状态，`InvitePage.render.test.tsx` 14 条单测（2026-12-12 补）
   - [ ] **若用户含未成年人**：监护人同意、删除权、数据保留期——**需你确认法务口径，我不做合规判断**
-  - [ ] 验收：导出文件可被重新导入；删号后 `SELECT count(*)` 相关表归零
+  - [ ] 验收：导出文件可被重新导入；删号后 `SELECT count(*)` 相关表归零（删号归零已验证；「重新导入」未实现，只有可解析 JSON 导出）
 
-- [ ] **1.6 两处 N+1（3 人日）**
-  - [ ] `/metrics`：12 个 collector 各开一次会话 → 合并为单会话（当前 13 SQL/次）
-  - [ ] `load_samples`：全历史加载 → 加时间窗 + LIMIT（当前无上限）
-  - [ ] 验收：`/metrics` ≤3 SQL；`load_samples` 在 1 万事件下 P95 <50ms
+- [x] **1.6 两处 N+1（3 人日）**
+  - [x] `/metrics`：12 个 collector 合并为单会话（ping + 聚合标量子查询 + UNION ALL 分组计数 = 3 SQL/次，原约 13）
+  - [x] `load_samples`：默认 30 天时间窗 + LIMIT 硬上限 5000（保留 `window_days=None` 全历史入口）
+  - [x] 验收：`/metrics` ≤3 SQL（`test_metrics_collection_merges_into_three_sql_statements` 实测正好 3 条）；`load_samples` 大样本 P95 用例（6000 行、limit 500、30 次、P95 <50ms）
 
 ---
 
@@ -180,14 +180,14 @@
 | 9 | **真部署** | 不做；服务器后续由 leader 那边处理 | 本清单只保证本机 + CI 可跑；部署参数（PG/Redis DSN、`APP_CORS_ORIGINS`、域名）留给 leader 定 |
 | 10 | **总文件公式核对** | 「A 线的先不用管，是我的才找出来」 | 已查证：公式/图缺陷的原始文件都在 `D:\资料库\学习资源库\资料库\**`（A 线资料，只读）；`B-内容验收与学习体验.md` 本身**不含**公式与图片内容 → 按你的规则清掉，不用你动手 |
 
-### 二、现在只剩「两把钥匙」在你这儿（都是一句话/一串字符）
+### 二、两把「钥匙」（2026-12-12 均已交付并实测）
 
-| # | 要什么 | 怎么拿 | 填到哪 | 给了之后的变化 |
-|---|---|---|---|---|
-| 1 | **QQ 邮箱授权码** | QQ 邮箱 → 设置 → 账户 → 开启 SMTP 服务 → 生成授权码（16 位，不是 QQ 登录密码） | `backend/.env` 的 `APP_SMTP_PASSWORD=` | 邀请创建后自动给对方发邮件；`email_sent=true`，界面提示「邮件已发送」 |
-| 2 | **DeepSeek API Key** | platform.deepseek.com → API keys → 新建 | `backend/.env` 的 `APP_GATEWAY_API_KEY=` | AI 导师真调 `deepseek-chat`；不填则一直模板回复/显示未连接 |
+| # | 要什么 | 现状（2026-12-12） | 填到哪 |
+|---|---|---|---|
+| 1 | **QQ 邮箱授权码** | 已填，邀请邮件走 `smtp.qq.com:465/SSL` 真发信（`email_sent=true`） | `backend/.env` 的 `APP_SMTP_PASSWORD=` |
+| 2 | **AI 大模型 API Key** | 用户提供的是**阿里云百炼 DashScope** Key（不是 DeepSeek 官方）：`APP_GATEWAY_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode`（网关代码固定拼 `/v1/...`，这里**不带** `/v1`）、`APP_GATEWAY_DEFAULT_MODEL=qwen-plus`；已实测 `/v1/models` 200、`/v1/chat/completions` 200、应用内 `reply_source=llm`（`llm_call_logs.status=ok`，含 token/latency） | `backend/.env` 的 `APP_GATEWAY_API_KEY=` |
 
-> 两把钥匙都不给也能完整跑：邀请手动转发链接、AI 走模板。给了是「真发信 / 真调模型」的升级，不是能不能用的门槛。
+> ⚠️ 直连第三方 OpenAI 兼容端点时，**空间级 LLM 配置（设置页 / `PUT /api/v1/tutor/llm/config`）里的 `model_alias` 必须填真实模型名**（如 `qwen-plus`），默认的 `tutor_quality/tutor_lite` 是自建网关别名，直连时会 400（`llm_bad_request`）；已在本机把空间配置改为 `qwen-plus` / 回退 `qwen-turbo` 并复测通过。第三方模型暂未进 pricing 表，因此 `llm/cost` 会显示 `unpriced_calls > 0`、`cost_credits=null`（不影响调用）。
 
 ### 三、还没决定、但不卡任何事的一件事
 
@@ -208,3 +208,27 @@
 | 体验 UI 9 条（≈24 人日） | **拆到阶段 1.3 / 1.5，只保留 5 条 E2E + 邀请页** | 内部试运行不需要 6 维筛选与画像页；先把「能点通」证明掉 |
 
 > 一句话：**先证明「安全 + 真跑通 + 出事能发现」，再谈功能完整度。**
+
+---
+
+## AB 合并整改结果（2026-12-12 收口）
+
+本轮把 2026-12-12《全项目差距报告》里能靠代码/公开数据关闭的项全部落地，明细证据见 `gap_fix/`（`knowledge/REPORT.md`、`material/REPORT.md`、`frontend/REPORT.md`、`release/REPORT.md`、`verify/*.txt`）。
+
+| 差距 | 状态 | 结果 / 证据 |
+|---|---|---|
+| 知识图谱只有 3 学科、题-知识点关联仅 71 条 | ✅ 关闭 | `knowledge_nodes` 9,699→**14,677**（语文 868、英语 2,542、历史 644、地理 412、政治 340、科学 172）；`knowledge_edges` 3,483→**13,153**；`knowledge_node_questions` 71→**200,534**；`questions.knowledge_point_ids` 非空 66→**112,298（55.8%）**；孤儿/重复/悬挂 0；新链路 `review_status=pending`、既有 71 条不动 |
+| 教材目录/课程大纲未入库；57 册目录待补 | 🟡 尽力关闭 | 新增 `curriculum_topics/outlines` 各 53 条、`source_documents` 51 条（幂等）；大学物理（马文蔚第 7 版 8 章/57 节/123 条）、大学化学（大连理工《无机化学》第 6 版 3 篇/18 章/76 节/223 条）按热门版补全；57 册中 35 册同版本已有文件、11 册新解析出 306 行目录；**46 册仍缺**（22 册无文本层、24 册字体编码/多栏），无 OCR 且不买书 → 不硬造 |
+| 题目图片不渲染（1,341 个 asset，关联 239 张图/444 题） | ✅ 关闭 | 后端 `question_assets` 表 + `/questions/{id}/assets`、`/assets/{id}/file`（Alembic 018）；前端 `QuestionAssets.tsx` 懒加载/缺失角标/点击放大/404 占位；实测 606×128 JPEG 12,106 B、sha256 一致 |
+| 判分键名/分数/全半角导致误判 | ✅ 关闭 | `practice/judge.ts` 支持 `expected` 键、`1/2`、小数与分数互认、NFKC 全半角、空白/末尾标点归一、0 分母保护；单测覆盖 |
+| 邀请落地页缺失 | ✅ 关闭 | `/invite?token=` 自动接受，七类状态 + 14 条单测 |
+| S1 prod 弱密钥可伪造 JWT | ✅ 关闭 | `Settings` model_validator（prod 拒默认/短密钥），`test_config.py` 25 passed |
+| S2 授权信任 JWT `role`（伪造即管理员） | ✅ 关闭 | knowledge/tutor 等改查 DB `platform_role` + 成员角色；伪造 `X-Role: admin` 一律 403（`test_authz_matrix.py` 5 passed） |
+| 登录/刷新/改密/邀请/删号无审计 | ✅ 关闭 | `identity/audit.py` 写 `audit_logs` + journal；失败不阻断主流程；`test_identity.py` 40 passed |
+| 无数据导出 / 级联删除 | ✅ 关闭 | `GET /api/v1/identity/me/export`（attachment 全量）、`DELETE /api/v1/identity/me`（清个人数据/账号匿名化/成员 left/审计保留） |
+| systemd 无 OnFailure、无心跳/磁盘/备份告警 | 🟡 代码就绪 | `alerts_check.sh`（心跳 300s、磁盘 85%、备份 36h，`--dry-run`）、`notify_failure.sh`（恒 0）、3 个 drop-in、timer、notify@ 模板；`bash -n` + dry-run 通过；**真机 systemctl stop / 磁盘满演练按约束未做** |
+| `/metrics` 13 SQL、`load_samples` 全历史 | ✅ 关闭 | 单会话精确 **3 SQL**（有断言）；样本默认 30 天 + LIMIT 5000，6000 行 P95 用例通过 |
+| AI Key 未接 | ✅ 关闭 | 阿里云 DashScope qwen-plus 真实调用 200，应用内 `reply_source=llm`、`llm_call_logs.status=ok`（见上文「两把钥匙」及 `gap_fix/verify/app_smoke3.txt`） |
+| CI 首推未绿 | ✅（历史） | 上一提交 `4148ea5` 已全绿（run 48928579551，7/7）；本轮改动待重新推一次 CI |
+
+**仍不闭合、需外部条件或用户决策的（诚实清单）**：46 册教材目录无合法免费文字源（#11 人教《信息科技》/#19《数据结构题集》需购买）；导出 JSON 无重新导入 API；告警通道需线上填真实 webhook；`/metrics` 仅验证 SQL 条数未测 PG 延迟；S1 只覆盖 `Settings` 构造路径；题库仍有 868 条 pending / 776 条 rejected 待人工复核；pgvector 与 KT 库未接；未成年人合规口径待用户确认。

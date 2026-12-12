@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -78,6 +79,8 @@ from app.modules.attempts.evidence import (
 )
 from app.modules.attempts.schemas import AttemptCreate
 from app.modules.attempts.service import (
+    DEFAULT_SAMPLE_WINDOW_DAYS,
+    MAX_SAMPLE_LIMIT,
     RETEST_DEGRADED_MARKER,
     SqlEvidenceEventStore,
     SqlKnowledgeStateService,
@@ -1475,7 +1478,7 @@ async def test_history_load_is_one_in_query_for_all_points(
     async with database.session() as session:
         with capture_sql(database) as statements:
             grouped = await repository.load_samples_many(
-                session, ids.user, (ids.kp1, ids.kp2)
+                session, ids.user, (ids.kp1, ids.kp2), now=clock.now
             )
 
     # 旧实现是「每考点各扫一遍用户全历史」，2 考点 = 2 条；现在恒为 1 条。
@@ -1494,7 +1497,9 @@ async def test_history_load_is_one_in_query_for_all_points(
 
     # 单考点便捷包装保持原语义（只返回该考点的样本）。
     async with database.session() as session:
-        single = await repository.load_samples(session, ids.user, ids.kp1)
+        single = await repository.load_samples(
+            session, ids.user, ids.kp1, now=clock.now
+        )
     assert len(single) == 3
 
 
@@ -1521,7 +1526,7 @@ async def test_history_load_voids_corrected_event_in_batch(
     async with database.session() as session:
         with capture_sql(database) as statements:
             grouped = await repository.load_samples_many(
-                session, ids.user, (ids.kp1, ids.kp2)
+                session, ids.user, (ids.kp1, ids.kp2), now=clock.now
             )
     assert len(statements) == 1
     # second 被更正作废；剩下 first + 更正事件，两个考点各 2 条。
@@ -1655,3 +1660,112 @@ async def test_list_scheduled_states_filters_requested_points_in_one_query(
         str(ids.kp1),
         str(ids.kp2),
     }
+
+
+# ---------------------------------------------------------------------------
+# 10. 历史采样性能栅栏：默认 30 天时间窗 + LIMIT 夹取 + 大样本 P95
+# ---------------------------------------------------------------------------
+def _raw_event(
+    ids: Ids,
+    *,
+    created_at: datetime,
+    index: int,
+    knowledge_point_ids: tuple[UUID, ...] | None = None,
+) -> models.AttemptEvent:
+    """直接构造 ``attempt_events`` 行（绕过 store，用于批量铺历史）。"""
+
+    points = knowledge_point_ids or (ids.kp1,)
+    return models.AttemptEvent(
+        space_id=ids.space,
+        user_id=ids.user,
+        question_id=uuid4(),
+        question_version=1,
+        evidence_type="E1",
+        hint_level_used="L0",
+        is_correct=index % 2 == 0,
+        evidence_weight=1.0,
+        client_attempt_id=uuid4(),
+        knowledge_point_id=points[0],
+        knowledge_point_ids=[str(point) for point in points],
+        created_at=created_at - timedelta(seconds=index),
+    )
+
+
+async def test_history_load_defaults_to_recent_window(
+    database: Database, clock: FakeClock, ids: Ids
+) -> None:
+    """默认只回看最近 30 天；``window_days=None`` 才全历史（离线重算口径）。"""
+
+    multi = make_question(ids.space, (ids.kp1,))
+    rig = build_rig(database, clock, ids, questions=[multi])
+    ctx = request_context(ids)
+    clock.advance(days=1)
+    await rig.store.record(ctx, make_event(ids, multi))
+
+    # 45 天后再看：1 天前的旧事件落在默认 30 天窗外。
+    clock.advance(days=45)
+    repository = rig.store.state_repository
+    async with database.session() as session:
+        windowed = await repository.load_samples(
+            session, ids.user, ids.kp1, now=clock.now
+        )
+    assert windowed == []
+
+    async with database.session() as session:
+        full = await repository.load_samples(
+            session, ids.user, ids.kp1, window_days=None, now=clock.now
+        )
+    assert len(full) == 1
+
+    # 30 天内有新证据时恢复正常返回。
+    clock.advance(days=1)
+    await rig.store.record(ctx, make_event(ids, multi))
+    async with database.session() as session:
+        recent = await repository.load_samples(
+            session, ids.user, ids.kp1, now=clock.now
+        )
+    assert len(recent) == 1
+
+    # 常量可被部署方引用（文档/报告里的默认值）。
+    assert DEFAULT_SAMPLE_WINDOW_DAYS == 30
+
+
+async def test_history_load_limit_is_capped_and_large_sample_p95(
+    database: Database, clock: FakeClock, ids: Ids
+) -> None:
+    """LIMIT 夹到 5000；6000 条历史下重复采样的 P95 仍远低于 50ms。"""
+
+    assert MAX_SAMPLE_LIMIT == 5_000
+    multi = make_question(ids.space, (ids.kp1,))
+    rig = build_rig(database, clock, ids, questions=[multi])
+
+    rows = [_raw_event(ids, created_at=clock.now, index=i) for i in range(6_000)]
+    async with database.session() as session:
+        session.add_all(rows)
+
+    repository = rig.store.state_repository
+    async with database.session() as session:
+        capped = await repository.load_samples(
+            session, ids.user, ids.kp1, limit=10_000_000, now=clock.now
+        )
+    assert len(capped) == MAX_SAMPLE_LIMIT
+
+    # 采样只取最近 limit 条：显式小 limit 生效。
+    async with database.session() as session:
+        small = await repository.load_samples(
+            session, ids.user, ids.kp1, limit=25, now=clock.now
+        )
+    assert len(small) == 25
+
+    # 6000 条历史、窗口内取 500 条：P95 < 50ms（SQLite 本地文件）。
+    timings: list[float] = []
+    async with database.session() as session:
+        for _ in range(30):
+            started = time.perf_counter()
+            await repository.load_samples(
+                session, ids.user, ids.kp1, limit=500, now=clock.now
+            )
+            timings.append(time.perf_counter() - started)
+    timings.sort()
+    p95 = timings[max(0, int(len(timings) * 0.95) - 1)]
+    assert p95 < 0.05, f"P95={p95 * 1000:.1f}ms timings={timings}"

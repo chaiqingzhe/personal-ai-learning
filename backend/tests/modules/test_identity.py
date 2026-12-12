@@ -10,19 +10,24 @@ JWT 注入/ensure_member 角色校验/启动期与运行时配置同步/密码�
 from __future__ import annotations
 
 import asyncio
+import json
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
 import jwt
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.kernel.contracts.context import RequestContext
 from app.kernel.errors import Forbidden
+from app.modules.attempts.models import AttemptEvent as AttemptEventRow
 from app.modules.identity.contracts import IdentityService
 from app.modules.identity.models import Space, SpaceMembership, User
 from app.modules.identity.service import SqlIdentityService
+from app.modules.platform.audit import SqlAuditService
+from app.modules.platform.models import AuditLog
 
 PASSWORD = "CorrectHorse!42"
 BASE = "/api/v1/identity"
@@ -1013,3 +1018,282 @@ def test_identity_routes_do_not_leak_password_hash_anywhere(client, app) -> None
         assert "password" not in body.lower()
         assert PASSWORD not in body
         assert "bcrypt" not in body.lower()
+
+
+# =========================================================================
+# 审计日志（S3）：登录成功/失败、refresh、改密、邀请创建/接受、删号
+# =========================================================================
+def _audit_rows(app, action: str | None = None) -> list[dict[str, Any]]:
+    async def _do() -> list[dict[str, Any]]:
+        async with app.state.db.session() as session:
+            statement = select(AuditLog).order_by(
+                AuditLog.created_at, AuditLog.id
+            )
+            if action is not None:
+                statement = statement.where(AuditLog.action == action)
+            rows = (await session.execute(statement)).scalars().all()
+            return [
+                {
+                    "action": row.action,
+                    "result": (row.detail or {}).get("result"),
+                    "user_id": row.user_id,
+                    "target_type": row.target_type,
+                    "target_id": row.target_id,
+                    "detail": row.detail or {},
+                }
+                for row in rows
+            ]
+
+    return _run(_do())
+
+
+def _count_rows(app, model, **where: Any) -> int:  # noqa: ANN001
+    async def _do() -> int:
+        async with app.state.db.session() as session:
+            statement = select(func.count()).select_from(model)
+            for key, value in where.items():
+                statement = statement.where(getattr(model, key) == value)
+            return int(await session.scalar(statement) or 0)
+
+    return _run(_do())
+
+
+def _insert_attempt_event(app, user_id: UUID, space_id: UUID) -> None:
+    async def _do() -> None:
+        async with app.state.db.session() as session:
+            session.add(
+                AttemptEventRow(
+                    space_id=space_id,
+                    user_id=user_id,
+                    question_id=uuid4(),
+                    question_version=1,
+                    evidence_type="E1",
+                    hint_level_used="L0",
+                    is_correct=True,
+                    evidence_weight=1.0,
+                    client_attempt_id=uuid4(),
+                    knowledge_point_ids=[],
+                    created_at=datetime.now(UTC),
+                )
+            )
+
+    _run(_do())
+
+
+def _user_row(app, user_id: UUID) -> dict[str, Any]:
+    async def _do() -> dict[str, Any]:
+        async with app.state.db.session() as session:
+            user = await session.get(User, user_id)
+            assert user is not None
+            return {
+                "is_active": user.is_active,
+                "email": user.email,
+                "password_hash": user.password_hash,
+                "platform_role": user.platform_role,
+                "display_name": user.display_name,
+            }
+
+    return _run(_do())
+
+
+def test_audit_writes_login_success_and_failure_rows(client, app) -> None:
+    """登录成功 / 密码错 / 未注册邮箱都落 ``auth.login`` 审计。"""
+
+    _create_active_user(client, app, "audit-login@example.com")
+    assert _login(client, "audit-login@example.com").status_code == 200
+    assert _login(client, "audit-login@example.com", password="WrongPass!123").status_code in (
+        401,
+        403,
+    )
+    assert _login(client, "nobody@example.com").status_code in (401, 403)
+
+    rows = _audit_rows(app, "auth.login")
+    successes = [row for row in rows if row["result"] == "success"]
+    failures = [row for row in rows if row["result"] == "failure"]
+    assert successes, rows
+    assert failures, rows
+    user_id = _user_id(app, "audit-login@example.com")
+    assert any(row["user_id"] == user_id for row in successes)
+    # 失败行带 reason（错误码），且不泄露密码。
+    assert all(row["detail"].get("reason") for row in failures)
+    assert all("WrongPass!123" not in json.dumps(row["detail"]) for row in failures)
+    assert _count_rows(app, AuditLog, action="auth.login") >= 3
+
+
+def test_audit_writes_refresh_and_password_change_rows(client, app) -> None:
+    """refresh 成功/失败、改密成功/失败都落审计；改密后旧密码失效。"""
+
+    email = _create_active_user(client, app, "audit-refresh@example.com")
+    token = _login_access(client, email)
+    tokens = _login(client, email).json()
+
+    refreshed = client.post(
+        f"{BASE}/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    bad_refresh = client.post(
+        f"{BASE}/auth/refresh", json={"refresh_token": "not-a-real-token"}
+    )
+    assert bad_refresh.status_code in (401, 403)
+
+    new_password = "NewHorse!77"
+    wrong_change = client.post(
+        f"{BASE}/auth/password",
+        json={"current_password": "Nope!1234", "new_password": new_password},
+        headers=_bearer(token),
+    )
+    assert wrong_change.status_code in (401, 403)
+    changed = client.post(
+        f"{BASE}/auth/password",
+        json={"current_password": PASSWORD, "new_password": new_password},
+        headers=_bearer(token),
+    )
+    assert changed.status_code == 204, changed.text
+
+    assert _login(client, email).status_code != 200  # 旧密码失效
+    assert _login(client, email, password=new_password).status_code == 200
+
+    refresh_rows = _audit_rows(app, "auth.refresh")
+    assert {row["result"] for row in refresh_rows} >= {"success", "failure"}
+    pw_rows = _audit_rows(app, "auth.password_change")
+    assert {row["result"] for row in pw_rows} >= {"success", "failure"}
+    assert any(row["detail"].get("reason") for row in pw_rows if row["result"] == "failure")
+
+
+def test_audit_writes_invite_create_and_accept_rows(client, app) -> None:
+    """邀请创建（invite.create）/ 接受（invite.accept）都落审计。"""
+
+    owner_email = _create_active_user(client, app, "audit-owner@example.com")
+    owner_token = _login_access(client, owner_email)
+    space = _new_space(client, app, owner_token)
+    owner_token = _switch_to(client, owner_token, space["space_id"])
+
+    invitee_email = _create_active_user(client, app, "audit-invitee@example.com")
+    invite = client.post(
+        f"{BASE}/spaces/{space['space_id']}/invite",
+        json={"email": invitee_email, "role": "student"},
+        headers=_bearer(owner_token),
+    )
+    assert invite.status_code == 201, invite.text
+    invitation_token = invite.json()["token"]
+
+    invitee_token = _login_access(client, invitee_email)
+    accepted = client.post(
+        f"{BASE}/invitations/accept",
+        json={"token": invitation_token},
+        headers=_bearer(invitee_token),
+    )
+    assert accepted.status_code in (200, 201), accepted.text
+
+    create_rows = _audit_rows(app, "invite.create")
+    assert create_rows and create_rows[-1]["result"] == "success"
+    assert create_rows[-1]["target_id"] == invitee_email
+
+    accept_rows = _audit_rows(app, "invite.accept")
+    assert accept_rows and accept_rows[-1]["result"] == "success"
+    invitee_id = _user_id(app, invitee_email)
+    assert accept_rows[-1]["user_id"] == invitee_id
+
+
+def test_audit_failure_never_breaks_login(client, app, monkeypatch) -> None:
+    """审计写入异常必须被吞掉：主流程照常成功。"""
+
+    _create_active_user(client, app, "audit-boom@example.com")
+    calls = {"count": 0}
+
+    async def _boom(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN001
+        calls["count"] += 1
+        raise RuntimeError("audit storage down")
+
+    monkeypatch.setattr(SqlAuditService, "log", _boom)
+    response = _login(client, "audit-boom@example.com")
+    assert response.status_code == 200, response.text
+    assert response.json()["access_token"]
+    assert calls["count"] >= 1
+
+
+# =========================================================================
+# 数据主权（S4）：导出全量个人数据 + 删除个人数据（保留审计）
+# =========================================================================
+def test_export_me_returns_attachment_with_all_sections(client, app) -> None:
+    """``GET /me/export`` 返回可解析 JSON 附件，覆盖个人数据各分区。"""
+
+    email = _create_active_user(client, app, "export-me@example.com")
+    token = _login_access(client, email)
+    space = _new_space(client, app, token)
+    switched = _switch_to(client, token, space["space_id"])
+    user_id = _user_id(app, email)
+    _insert_attempt_event(app, user_id, UUID(space["space_id"]))
+
+    response = client.get(f"{BASE}/me/export", headers=_bearer(switched))
+    assert response.status_code == 200, response.text
+    disposition = response.headers.get("content-disposition", "")
+    assert disposition.startswith("attachment;")
+    assert f"personal-data-{user_id}.json" in disposition
+
+    payload = response.json()
+    for key in (
+        "user_id",
+        "version",
+        "profile",
+        "space_memberships",
+        "audit_logs",
+        "attempt_events",
+        "user_question_set_items",
+        "refresh_tokens",
+        "user_memory_facts",
+        "memory_assertion",
+        "tutor_sessions",
+        "tutor_turns",
+        "source_documents",
+        "parse_tasks",
+        "llm_call_logs",
+    ):
+        assert key in payload, key
+    assert payload["profile"]["email"] == email
+    assert len(payload["attempt_events"]) >= 1
+    assert payload["user_id"] == str(user_id)
+    assert "password_hash" not in json.dumps(payload)
+
+
+def test_delete_me_purges_personal_data_and_keeps_audit_trail(client, app) -> None:
+    """``DELETE /me`` 删除个人数据、停用并匿名化账号，但保留删号审计。"""
+
+    email = _create_active_user(client, app, "delete-me@example.com")
+    token = _login_access(client, email)
+    space = _new_space(client, app, token)
+    switched = _switch_to(client, token, space["space_id"])
+    user_id = _user_id(app, email)
+    space_id = UUID(space["space_id"])
+    _insert_attempt_event(app, user_id, space_id)
+    assert _count_rows(app, AttemptEventRow, user_id=user_id) == 1
+
+    deleted = client.delete(f"{BASE}/me", headers=_bearer(switched))
+    assert deleted.status_code == 200, deleted.text
+    body = deleted.json()
+    assert body["status"] == "deleted"
+    assert body["user_id"] == str(user_id)
+    assert isinstance(body["tables"], dict)
+    assert body["tables"]["attempt_events"] >= 1
+
+    # 个人数据清零。
+    assert _count_rows(app, AttemptEventRow, user_id=user_id) == 0
+    assert _membership_status(app, space_id, user_id) == "left"
+
+    # 账号停用 + 匿名化，但保留行以维持审计/外键完整性。
+    row = _user_row(app, user_id)
+    assert row["is_active"] is False
+    assert row["email"] == f"deleted-{user_id}@deleted.invalid"
+    assert row["password_hash"] == "!deleted"
+    assert row["platform_role"] == "student"
+    assert row["display_name"] is None
+
+    # 旧邮箱/旧密码无法再登录。
+    assert _login(client, email).status_code != 200
+
+    # 删号审计保留（append-only），且 detail 里有删除计数。
+    audit_rows = _audit_rows(app, "account.delete")
+    assert audit_rows, "删号审计缺失"
+    assert audit_rows[-1]["result"] == "success"
+    assert audit_rows[-1]["user_id"] == user_id
+    assert audit_rows[-1]["detail"].get("counts")

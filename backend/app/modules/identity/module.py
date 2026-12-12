@@ -10,8 +10,10 @@ from app.kernel.config.registry import ConfigRegistry
 from app.kernel.context import ModuleContext
 from app.modules.identity import models as _models  # noqa: F401 - 注册 4+2 张表
 from app.modules.identity.api import router as api_router
+from app.modules.identity.audit import IdentityAuditSink
 from app.modules.identity.contracts import IdentityService
 from app.modules.identity.service import SqlIdentityService
+from app.modules.platform.contracts import AuditService
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +36,18 @@ class IdentityModule:
             logger.warning("当前 config 适配器不是 ConfigRegistry，跳过空间配置同步")
             config = None
 
+        # identity 先于 platform 启动，所以审计服务只能惰性解析：
+        # 真正写审计时（请求阶段）platform 一定已 startup；测试里未注册则静默跳过。
+        identity_ctx = ctx.with_module("identity")
+        audit_sink = IdentityAuditSink(
+            lambda: identity_ctx.get_service(AuditService)
+        )
+
         service = SqlIdentityService(
             ctx.db,
             settings=ctx.settings,
             config=config,
+            audit=audit_sink,
         )
         ctx.register_service(IdentityService, service)
         self._service = service

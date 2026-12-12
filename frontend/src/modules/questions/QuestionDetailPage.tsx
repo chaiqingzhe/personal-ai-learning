@@ -7,6 +7,7 @@ import { ErrorState } from '../../kernel/ui/ErrorState';
 import { LoadingBlock } from '../../kernel/ui/Loading';
 import { MathText } from '../../kernel/ui/MathText';
 import { getQuestion } from './api';
+import QuestionAssets from './QuestionAssets';
 import {
   answerKeyLabel,
   difficultyMeta,
@@ -92,6 +93,9 @@ export default function QuestionDetailPage(): ReactElement {
         <h1 className="q-detail__stem">
           <MathText text={question.stem} />
         </h1>
+
+        {/* 题干配图：独立请求（一次），无资产时组件返回 null，不占位。 */}
+        <QuestionAssets questionId={question.question_id} />
 
         {options.length > 0 ? (
           <ul className="q-options">

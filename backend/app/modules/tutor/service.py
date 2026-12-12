@@ -1315,9 +1315,18 @@ class DefaultTutorService(TutorService):
         self,
         ctx: RequestContext,
         payload: LLMConfigInput,
+        *,
+        is_admin: bool | None = None,
     ) -> LLMConfigView:
         space_id = self._require_space(ctx)
-        if ctx.role not in ("owner", "admin"):
+        # S2：HTTP 层已按数据库 platform_role / space owner 判权并传入 is_admin；
+        # 直接调用服务（如测试）时保留 role claim 兜底语义。
+        allowed = (
+            (ctx.role or "").strip().lower() in ("owner", "admin")
+            if is_admin is None
+            else bool(is_admin)
+        )
+        if not allowed:
             raise Forbidden("config_requires_admin", "只有 space 管理员可以修改模型配置")
         if not payload.model_alias.strip():
             raise ValidationFailed("invalid_model_alias", "model_alias 不能为空")

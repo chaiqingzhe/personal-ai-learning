@@ -14,7 +14,7 @@ export interface JudgeResult {
   expected: string | null;
 }
 
-const PRIMARY_KEYS = ['value', 'values', 'answer', 'correct'] as const;
+const PRIMARY_KEYS = ['value', 'values', 'answer', 'correct', 'expected'] as const;
 const FALLBACK_KEYS = ['text'] as const;
 
 /** ``answer`` 只有是普通对象时才谈得上「有没有标准答案」。 */
@@ -22,19 +22,48 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * 归一化：全半角 → 空白 → 大小写 → 句末标点。
+ *
+ * ``normalize('NFKC')`` 负责全角折叠：``Ａ``→``A``、``：``→``:``、``＝``→``=``、
+ * ``／``→``/``、``１``→``1``、全角空格→半角空格；随后去掉**所有**空白，
+ * 所以 ``x = 1`` / ``ｘ：１`` / ``x:1`` 都能落到同一条比较口径上。
+ * 分数中的 Unicode fraction slash（``1⁄2``，NFKC 不折成 ``/``）也在这里统一。
+ */
 function normalize(value: string): string {
   return value
+    .normalize('NFKC')
+    .replace(/\u2044/g, '/')
     .trim()
     .toLowerCase()
-    .replace(/\u3000/g, ' ')
     .replace(/\s+/g, '')
-    .replace(/[。．]$/, '');
+    .replace(/[。．.]$/, '');
 }
 
+/**
+ * 把作答/标准答案解析成数值，支持整数、小数与分数写法：
+ * ``2`` / ``2.0`` / ``1/2`` / ``1 / 2`` / ``０.５``。分母为 0 或格式不合法返回 ``null``。
+ */
 function toNumber(value: string): number | null {
-  const trimmed = value.trim();
-  if (!/^[-+]?\d+(?:\.\d+)?$/.test(trimmed)) return null;
-  const parsed = Number(trimmed);
+  const normalized = value
+    .normalize('NFKC')
+    .replace(/\u2044/g, '/')
+    .replace(/\s+/g, '');
+  const fraction = /^([-+]?\d+(?:\.\d+)?)\/([-+]?\d+(?:\.\d+)?)$/.exec(normalized);
+  if (fraction) {
+    const numerator = Number(fraction[1]);
+    const denominator = Number(fraction[2]);
+    if (
+      !Number.isFinite(numerator) ||
+      !Number.isFinite(denominator) ||
+      denominator === 0
+    ) {
+      return null;
+    }
+    return numerator / denominator;
+  }
+  if (!/^[-+]?\d+(?:\.\d+)?$/.test(normalized)) return null;
+  const parsed = Number(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
 

@@ -97,21 +97,71 @@ def get_llm_client(request: Request) -> LLMClient | None:
 
 
 # --------------------------------------------------------- AI config helpers
-def require_ai_admin(ctx: RequestContext) -> None:
-    """Owner/admin-only guard with the stable ``admin_required`` error code."""
+async def _db_roles(
+    request: Request, ctx: RequestContext
+) -> tuple[str | None, str | None]:
+    """从数据库读 ``(platform_role, space_role)``；查不到用户返回 ``(None, None)``。"""
 
-    require_admin_role(
+    from app.modules.identity.contracts import IdentityService
+
+    if ctx.user_id is None:
+        return None, None
+    try:
+        identity = request.app.state.ctx.with_module("tutor").get_service(
+            IdentityService
+        )
+        user = await identity.get_user(ctx, ctx.user_id)
+    except Exception:  # noqa: BLE001 - identity 不可用/dev 身份 → claim 兜底
+        return None, None
+
+    space_role: str | None = None
+    if ctx.space_id is not None:
+        try:
+            membership = await identity.get_membership(
+                ctx, ctx.space_id, ctx.user_id
+            )
+        except Exception:  # noqa: BLE001
+            membership = None
+        if membership is not None and membership.status == "active":
+            space_role = membership.role
+    return (user.platform_role or "").strip().lower(), space_role
+
+
+async def require_ai_admin(request: Request, ctx: RequestContext) -> bool:
+    """Owner/admin-only guard with the stable ``admin_required`` error code。
+
+    返回 True 表示本次请求确实具备管理员能力（供服务层二次校验用）。
+    """
+
+    return await require_admin_role(
+        request,
         ctx,
         message="只有 space 管理员（owner/admin）可以查看或修改 AI 接入配置",
     )
 
 
-def require_admin_role(ctx: RequestContext, *, message: str) -> None:
-    """Shared owner/admin gate for the read-only AI audit endpoints."""
+async def require_admin_role(
+    request: Request, ctx: RequestContext, *, message: str
+) -> bool:
+    """共享的 owner/admin 校验：DB ``platform_role`` 或空间 owner 为准（S2）。"""
 
-    role = (ctx.role or "").strip().lower()
-    if role not in AI_CONFIG_ADMIN_ROLES:
-        raise Forbidden("admin_required", message)
+    platform_role, space_role = await _db_roles(request, ctx)
+    if platform_role is None:
+        # DB 查不到该用户：保留 dev header / 测试夹具的 role claim 语义。
+        allowed = (ctx.role or "").strip().lower() in AI_CONFIG_ADMIN_ROLES
+    else:
+        allowed = platform_role == "admin" or space_role in AI_CONFIG_ADMIN_ROLES
+    if not allowed:
+        raise Forbidden(
+            "admin_required",
+            message,
+            details={
+                "role": ctx.role,
+                "platform_role": platform_role,
+                "space_role": space_role,
+            },
+        )
+    return True
 
 
 def month_window(month: str) -> tuple[datetime, datetime]:
@@ -575,7 +625,8 @@ async def list_llm_calls(
     ``items``, which keeps pagination honest without a second query shape.
     """
 
-    require_admin_role(
+    await require_admin_role(
+        request,
         ctx,
         message="只有 space 管理员（owner/admin）可以查看 LLM 调用流水",
     )
@@ -662,7 +713,7 @@ async def get_llm_config(
 ) -> LLMConfigOverviewResponse:
     """Current space preset + gateway status; owner/admin only, never the key."""
 
-    require_ai_admin(ctx)
+    await require_ai_admin(request, ctx)
     space_id = ctx.space_id
     if space_id is None:  # space_guard already guarantees this; keep mypy honest.
         raise Forbidden("admin_required", "缺少 space 上下文")
@@ -711,7 +762,7 @@ async def put_llm_config(
     never be locked out of the settings page by a flaky gateway.
     """
 
-    require_ai_admin(ctx)
+    admin_allowed = await require_ai_admin(request, ctx)
     catalog = await _models_catalog(request, force=False)
     entries = _model_entries(catalog)
     warning: str | None = None
@@ -741,6 +792,7 @@ async def put_llm_config(
             temperature=payload.temperature,
             enabled=payload.enabled,
         ),
+        is_admin=admin_allowed,
     )
     return LLMConfigResponse(
         space_id=view.space_id,

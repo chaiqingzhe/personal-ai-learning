@@ -34,6 +34,43 @@ export function getQuestion(questionId: string): Promise<Question> {
   return api.get<Question>(`/questions/${encodeURIComponent(questionId)}`);
 }
 
+// --------------------------------------------------------------- 题目图片资源
+// 后端 ``GET /questions/{question_id}/assets`` 返回一题的图片绑定行：
+// ``bound`` 行带下载 ``url``；``missing`` 行表示「该题声明需要配图、但资源缺失」，
+// ``url`` 为 ``null``——前端**不得**据此拼文件地址发请求。
+
+/** 图片资源种类（后端 ``asset_kind``，当前只有 ``image``）。 */
+export type QuestionAssetKind = 'image' | string;
+
+/** ``bound`` 有文件；``missing`` 缺图占位；``pending_review`` 待复核。 */
+export type QuestionAssetStatus = 'bound' | 'missing' | 'pending_review' | string;
+
+export interface QuestionAsset {
+  id: string;
+  asset_kind: QuestionAssetKind;
+  /** 图片用途（如 ``page_image`` / ``needs_asset``），可能为空。 */
+  role: string | null;
+  status: QuestionAssetStatus;
+  /** ``status=bound`` 且文件已落盘时才有值；``missing`` 恒为 ``null``。 */
+  url: string | null;
+  width: number | null;
+  height: number | null;
+  /** 教材页序（无页码为 ``null``）。 */
+  page_index: number | null;
+  sha256: string | null;
+}
+
+export interface QuestionAssetList {
+  items: QuestionAsset[];
+}
+
+/** ``GET /questions/{question_id}/assets``（不轮询：详情页每次进入只取一次）。 */
+export function listQuestionAssets(questionId: string): Promise<QuestionAssetList> {
+  return api.get<QuestionAssetList>(
+    `/questions/${encodeURIComponent(questionId)}/assets`,
+  );
+}
+
 // --------------------------------------------------------------- 个人题集
 // 后端 ``SetItemOut`` 只带 question_id / kind / note / 时间戳，**不含题干**：
 // 列表页需要题干时再按 question_id 逐条取 ``GET /questions/{id}``。

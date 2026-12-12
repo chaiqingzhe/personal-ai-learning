@@ -1,0 +1,42 @@
+[Unit]
+# 失败通知模板 unit（RELEASE_CHECKLIST 1.4）。
+#
+# 由 backend / worker / backup / alerts 的 drop-in（*.service.d/onfailure.conf）
+# 通过 `OnFailure=personal-ai-notify@%n.service` 触发；%n 是失败 unit 的完整名，
+# 例如 personal-ai-backend.service，systemd 会实例化成
+# personal-ai-notify@personal-ai-backend.service。
+#
+# 通知脚本约定：
+#   * 出口永远是 0，避免「通知失败」又触发一次 OnFailure；
+#   * 通知通道取 $NOTIFY_WEBHOOK_URL / $NOTIFY_COMMAND（可在 <DEPLOY_DIR>/.env 配）；
+#   * 都没配时写 logger，`journalctl -t personal-ai-notify` 可见。
+Description=Personal AI Learning System - failure notification for %i
+Documentation=file://<DEPLOY_DIR>/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=personal-ai
+Group=personal-ai
+# 读 journal 需要 systemd-journal 组权限（sudo usermod -aG systemd-journal personal-ai）。
+SupplementaryGroups=systemd-journal
+WorkingDirectory=<DEPLOY_DIR>
+# 前缀 `-`：.env 可缺省（例如只配系统级通知通道时）。
+EnvironmentFile=-<DEPLOY_DIR>/.env
+Environment=NOTIFY_UNIT=%i
+ExecStart=/bin/bash <DEPLOY_DIR>/deploy/scripts/notify_failure.sh %i
+TimeoutStartSec=60
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# 脚本只读文件 + 发 HTTP；写路径仅保留 logger→journal，因此只放开部署目录读。
+ReadOnlyPaths=<DEPLOY_DIR>
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=personal-ai-notify
+
+[Install]
+WantedBy=multi-user.target

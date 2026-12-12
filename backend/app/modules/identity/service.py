@@ -39,6 +39,7 @@ from app.kernel.errors import (
     Unauthorized,
     ValidationFailed,
 )
+from app.modules.identity.audit import AuditMeta, IdentityAuditSink
 from app.modules.identity.contracts import (
     IdentityService,
     MembershipInfo,
@@ -54,6 +55,7 @@ from app.modules.identity.models import (
     SpaceMembership,
     User,
 )
+from app.modules.identity.privacy import delete_personal_data, export_personal_data
 from app.modules.identity.security import (
     PasswordHasher,
     TokenManager,
@@ -133,11 +135,14 @@ class SqlIdentityService(IdentityService):
         config: ConfigRegistry | None = None,
         hasher: PasswordHasher | None = None,
         email_sender: EmailSender | None = None,
+        audit: IdentityAuditSink | None = None,
     ) -> None:
         self._db = database
         self._settings = settings or Settings()
         self._config = config
         self._hasher = hasher or PasswordHasher()
+        # 审计写入失败只会丢一行日志，绝不影响登录/刷新/删号等主流程。
+        self._audit = audit or IdentityAuditSink()
         self._tokens = TokenManager(self._settings)
         self._throttle = login_throttle
         # 未注入时按 ``APP_SMTP_*`` 装配；三要素不齐会退化成 NullEmailSender，
@@ -239,46 +244,77 @@ class SqlIdentityService(IdentityService):
             return _user_info(user)
 
     async def login(
-        self, *, email: str, password: str, ip: str | None = None
+        self,
+        *,
+        email: str,
+        password: str,
+        ip: str | None = None,
+        meta: AuditMeta | None = None,
     ) -> TokenPair:
         """登录。失败会计入限流窗口，成功则清空该邮箱计数。
 
         限流在**校验密码之前**做，避免锁定期间仍然消耗 bcrypt CPU；
         账号不存在与密码错误走同一条失败计数路径，防止邮箱枚举。
+        成功/失败都会写一条 ``auth.login`` 审计（失败原因只记错误码）。
         """
 
+        audit_meta = meta or AuditMeta(ip=ip)
         normalized = (email or "").strip().lower()
         self._throttle.check(
             email=normalized, ip=ip, config=self._config, space_id=None
         )
-        async with self._db.session() as session:
-            user = await session.scalar(
-                select(User).where(User.email == normalized)
-            )
-            if user is None:
-                # 账号不存在也跑一次 bcrypt，响应时间与「密码错误」一致。
-                self._hasher.verify_dummy(password)
-                self._record_login_failure(normalized, ip)
-                raise Unauthorized("invalid_credentials", "邮箱或密码错误")
-            if not self._hasher.verify(password, user.password_hash):
-                self._record_login_failure(normalized, ip)
-                raise Unauthorized("invalid_credentials", "邮箱或密码错误")
-            if not user.is_active:
-                # 密码正确但未激活：不算密码失败，避免管理员忘记激活时
-                # 把用户锁死；但仍计入 IP 维度以防暴力探测。
-                self._throttle.record_failure(
-                    email=f"__inactive__:{normalized}",
-                    ip=ip,
-                    config=self._config,
-                    space_id=None,
+        user_id: UUID | None = None
+        try:
+            async with self._db.session() as session:
+                user = await session.scalar(
+                    select(User).where(User.email == normalized)
                 )
-                raise Forbidden("account_inactive", "账号尚未激活，请联系管理员")
-            user.last_login_at = utcnow()
-            await session.flush()
-            pair, _ = self._issue_tokens(
-                session, user_id=user.id, space_id=None, role=NO_SPACE_ROLE
+                if user is None:
+                    # 账号不存在也跑一次 bcrypt，响应时间与「密码错误」一致。
+                    self._hasher.verify_dummy(password)
+                    self._record_login_failure(normalized, ip)
+                    raise Unauthorized("invalid_credentials", "邮箱或密码错误")
+                if not self._hasher.verify(password, user.password_hash):
+                    self._record_login_failure(normalized, ip)
+                    raise Unauthorized("invalid_credentials", "邮箱或密码错误")
+                if not user.is_active:
+                    # 密码正确但未激活：不算密码失败，避免管理员忘记激活时
+                    # 把用户锁死；但仍计入 IP 维度以防暴力探测。
+                    self._throttle.record_failure(
+                        email=f"__inactive__:{normalized}",
+                        ip=ip,
+                        config=self._config,
+                        space_id=None,
+                    )
+                    raise Forbidden("account_inactive", "账号尚未激活，请联系管理员")
+                user.last_login_at = utcnow()
+                await session.flush()
+                user_id = user.id
+                pair, _ = self._issue_tokens(
+                    session, user_id=user.id, space_id=None, role=NO_SPACE_ROLE
+                )
+        except (Unauthorized, Forbidden) as exc:
+            await self._audit.record(
+                action="auth.login",
+                target_type="user",
+                result="failure",
+                meta=audit_meta,
+                detail={
+                    "email": normalized,
+                    "reason": getattr(exc, "code", type(exc).__name__),
+                },
             )
+            raise
         self._throttle.record_success(email=normalized)
+        await self._audit.record(
+            action="auth.login",
+            target_type="user",
+            target_id=str(user_id) if user_id else None,
+            user_id=user_id,
+            result="success",
+            meta=audit_meta,
+            detail={"email": normalized},
+        )
         return pair
 
     def _record_login_failure(self, email: str, ip: str | None) -> None:
@@ -310,46 +346,82 @@ class SqlIdentityService(IdentityService):
             return value.strip().lower() in {"1", "true", "yes", "on"}
         return default
 
-    async def refresh(self, refresh_token: str) -> TokenPair:
-        payload = self._tokens.decode_refresh(refresh_token)
-        jti = payload.get("jti")
-        if not isinstance(jti, str) or not jti:
-            raise Unauthorized("invalid_refresh_token", "刷新令牌无效")
-        now = utcnow()
-        async with self._db.session() as session:
-            row = await session.scalar(
-                select(RefreshToken).where(RefreshToken.jti == jti)
-            )
-            if (
-                row is None
-                or row.revoked_at is not None
-                or (as_aware(row.expires_at) or now) <= now
-            ):
-                raise Unauthorized("invalid_refresh_token", "刷新令牌无效或已使用")
-            user = await session.get(User, row.user_id)
-            if user is None:
+    async def refresh(
+        self, refresh_token: str, *, meta: AuditMeta | None = None
+    ) -> TokenPair:
+        """用 refresh token 轮换一对新令牌；成功/失败都写审计。"""
+
+        user_id: UUID | None = None
+        try:
+            payload = self._tokens.decode_refresh(refresh_token)
+            jti = payload.get("jti")
+            if not isinstance(jti, str) or not jti:
                 raise Unauthorized("invalid_refresh_token", "刷新令牌无效")
-            if not user.is_active:
-                raise Forbidden("account_inactive", "账号尚未激活，请联系管理员")
-
-            space_id = row.space_id
-            role = row.role
-            if space_id is not None:
-                membership = await self._get_active_membership(
-                    session, space_id, user.id
+            claimed_user = payload.get("sub") or payload.get("user_id")
+            if isinstance(claimed_user, str):
+                try:
+                    user_id = UUID(claimed_user)
+                except ValueError:
+                    user_id = None
+            now = utcnow()
+            async with self._db.session() as session:
+                row = await session.scalar(
+                    select(RefreshToken).where(RefreshToken.jti == jti)
                 )
-                if membership is None:
-                    # 成员资格已撤销：降级为「无 space」令牌，不阻断续期。
-                    space_id, role = None, NO_SPACE_ROLE
-                else:
-                    role = membership.role
+                if (
+                    row is None
+                    or row.revoked_at is not None
+                    or (as_aware(row.expires_at) or now) <= now
+                ):
+                    raise Unauthorized("invalid_refresh_token", "刷新令牌无效或已使用")
+                user = await session.get(User, row.user_id)
+                if user is None:
+                    raise Unauthorized("invalid_refresh_token", "刷新令牌无效")
+                if not user.is_active:
+                    raise Forbidden("account_inactive", "账号尚未激活，请联系管理员")
+                user_id = user.id
 
-            pair, new_jti_value = self._issue_tokens(
-                session, user_id=user.id, space_id=space_id, role=role
+                space_id = row.space_id
+                role = row.role
+                if space_id is not None:
+                    membership = await self._get_active_membership(
+                        session, space_id, user.id
+                    )
+                    if membership is None:
+                        # 成员资格已撤销：降级为「无 space」令牌，不阻断续期。
+                        space_id, role = None, NO_SPACE_ROLE
+                    else:
+                        role = membership.role
+
+                pair, new_jti_value = self._issue_tokens(
+                    session, user_id=user.id, space_id=space_id, role=role
+                )
+                row.revoked_at = now
+                row.replaced_by_jti = new_jti_value
+                issued_space_id = space_id
+                issued_role = role
+        except (Unauthorized, Forbidden) as exc:
+            await self._audit.record(
+                action="auth.refresh",
+                target_type="refresh_token",
+                target_id=None,
+                user_id=user_id,
+                result="failure",
+                meta=meta,
+                detail={"reason": getattr(exc, "code", type(exc).__name__)},
             )
-            row.revoked_at = now
-            row.replaced_by_jti = new_jti_value
-            return pair
+            raise
+        await self._audit.record(
+            action="auth.refresh",
+            target_type="refresh_token",
+            target_id=None,
+            user_id=user_id,
+            space_id=issued_space_id,
+            role=issued_role,
+            result="success",
+            meta=meta,
+        )
+        return pair
 
     async def logout(self, *, refresh_token: str) -> None:
         """登出：把这一枚 refresh token 对应的行置为已撤销。
@@ -583,6 +655,49 @@ class SqlIdentityService(IdentityService):
         *,
         email: str,
         role: str = ROLE_STUDENT,
+        meta: AuditMeta | None = None,
+    ) -> InvitationRecord:
+        """邀请成员（成功/失败都写 ``invite.create`` 审计）。"""
+
+        try:
+            record = await self._invite_impl(
+                ctx, space_id, email=email, role=role
+            )
+        except Exception as exc:  # noqa: BLE001 - 记录失败原因后原样抛出
+            await self._audit.record(
+                action="invite.create",
+                target_type="invitation",
+                target_id=None,
+                user_id=ctx.user_id,
+                space_id=space_id,
+                result="failure",
+                meta=meta,
+                detail={
+                    "email": (email or "").strip().lower(),
+                    "role": role,
+                    "reason": getattr(exc, "code", type(exc).__name__),
+                },
+            )
+            raise
+        await self._audit.record(
+            action="invite.create",
+            target_type="invitation",
+            target_id=record.email,
+            user_id=ctx.user_id,
+            space_id=space_id,
+            result="success",
+            meta=meta,
+            detail={"email": record.email, "role": record.role},
+        )
+        return record
+
+    async def _invite_impl(
+        self,
+        ctx: RequestContext,
+        space_id: UUID,
+        *,
+        email: str,
+        role: str = ROLE_STUDENT,
     ) -> InvitationRecord:
         actor = self._require_user_id(ctx)
         target_email = normalize_email(email)
@@ -709,6 +824,42 @@ class SqlIdentityService(IdentityService):
         return await self._email_sender.send_invitation(mail)
 
     async def accept_invitation(
+        self,
+        ctx: RequestContext,
+        token: str,
+        *,
+        meta: AuditMeta | None = None,
+    ) -> MembershipInfo:
+        """接受邀请（成功/失败都写 ``invite.accept`` 审计）。"""
+
+        try:
+            membership = await self._accept_invitation_impl(ctx, token)
+        except Exception as exc:  # noqa: BLE001 - 记录失败原因后原样抛出
+            await self._audit.record(
+                action="invite.accept",
+                target_type="invitation",
+                target_id=None,
+                user_id=ctx.user_id,
+                space_id=ctx.space_id,
+                result="failure",
+                meta=meta,
+                detail={"reason": getattr(exc, "code", type(exc).__name__)},
+            )
+            raise
+        await self._audit.record(
+            action="invite.accept",
+            target_type="membership",
+            target_id=str(membership.space_id),
+            user_id=membership.user_id,
+            space_id=membership.space_id,
+            role=membership.role,
+            result="success",
+            meta=meta,
+            detail={"role": membership.role},
+        )
+        return membership
+
+    async def _accept_invitation_impl(
         self, ctx: RequestContext, token: str
     ) -> MembershipInfo:
         actor = self._require_user_id(ctx)
@@ -796,6 +947,92 @@ class SqlIdentityService(IdentityService):
             await session.flush()
             # 退出/移除只改 status：个人画像、错题、作答历史仍归本人（8.2）。
             return _membership_info(membership)
+
+    # ------------------------------------------------------------- 数据主权
+
+    async def change_password(
+        self,
+        ctx: RequestContext,
+        *,
+        current_password: str,
+        new_password: str,
+        meta: AuditMeta | None = None,
+    ) -> None:
+        """修改本人密码；成功后吊销该账号所有 refresh token。"""
+
+        actor = self._require_user_id(ctx)
+        validate_password_strength(new_password)
+        try:
+            async with self._db.session() as session:
+                user = await session.get(User, actor)
+                if user is None:
+                    raise NotFound("user_not_found", "用户不存在")
+                if not self._hasher.verify(current_password, user.password_hash):
+                    raise Unauthorized("invalid_password", "当前密码不正确")
+                user.password_hash = self._hasher.hash(new_password)
+                await session.execute(
+                    update(RefreshToken)
+                    .where(
+                        RefreshToken.user_id == actor,
+                        RefreshToken.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=utcnow())
+                )
+                await session.flush()
+        except (Unauthorized, NotFound) as exc:
+            await self._audit.record(
+                action="auth.password_change",
+                target_type="user",
+                target_id=str(actor),
+                user_id=actor,
+                result="failure",
+                meta=meta,
+                detail={"reason": getattr(exc, "code", type(exc).__name__)},
+            )
+            raise
+        await self._audit.record(
+            action="auth.password_change",
+            target_type="user",
+            target_id=str(actor),
+            user_id=actor,
+            result="success",
+            meta=meta,
+        )
+
+    async def export_personal_data(
+        self, ctx: RequestContext, *, meta: AuditMeta | None = None
+    ) -> dict[str, Any]:
+        """导出本人全量个人数据（JSON 结构见 ``privacy.py``）。"""
+
+        actor = self._require_user_id(ctx)
+        payload = await export_personal_data(self._db, user_id=actor)
+        await self._audit.record(
+            action="data.export",
+            target_type="user",
+            target_id=str(actor),
+            user_id=actor,
+            result="success",
+            meta=meta,
+        )
+        return payload
+
+    async def delete_account(
+        self, ctx: RequestContext, *, meta: AuditMeta | None = None
+    ) -> dict[str, Any]:
+        """删除本人个人数据并停用账号，保留一条 ``account.delete`` 审计。"""
+
+        actor = self._require_user_id(ctx)
+        counts = await delete_personal_data(self._db, user_id=actor)
+        await self._audit.record(
+            action="account.delete",
+            target_type="user",
+            target_id=str(actor),
+            user_id=actor,
+            result="success",
+            meta=meta,
+            detail={"counts": counts},
+        )
+        return {"status": "deleted", "user_id": str(actor), "tables": counts}
 
     # -------------------------------------------------------------------- admin
 

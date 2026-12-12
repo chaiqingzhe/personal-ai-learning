@@ -277,3 +277,42 @@ def test_stage_profiles_cover_vocational_and_adult() -> None:
         profile = profiles[alias]
         assert profile["_note"] == note
         assert {k: v for k, v in profile.items() if k != "_note"} == profiles[source]
+
+
+# ---------------------------------------------------------------------------
+# S1：生产环境拒绝弱 JWT 密钥（fail closed，启动即失败）
+# ---------------------------------------------------------------------------
+
+
+def test_prod_rejects_default_dev_jwt_secret() -> None:
+    """prod 沿用开发默认 ``dev-insecure-*`` 密钥时必须启动失败。"""
+
+    with pytest.raises(ValueError, match="APP_JWT_SECRET"):
+        Settings(env="prod", _env_file=None)
+
+
+def test_prod_rejects_dev_insecure_prefixed_secret() -> None:
+    with pytest.raises(ValueError, match="APP_JWT_SECRET"):
+        Settings(env="prod", _env_file=None, jwt_secret="dev-insecure-anything-here")
+
+
+def test_prod_rejects_short_jwt_secret() -> None:
+    """长度不足 32 的密钥（哪怕不是开发默认值）同样拒绝。"""
+
+    with pytest.raises(ValueError, match="至少需要 32"):
+        Settings(env="prod", _env_file=None, jwt_secret="a" * 31)
+
+
+def test_prod_accepts_strong_jwt_secret() -> None:
+    strong = "s" * 32
+    settings = Settings(env="prod", _env_file=None, jwt_secret=strong)
+    assert settings.jwt_secret == strong
+    assert settings.env == "prod"
+
+
+def test_dev_and_test_keep_weak_default_jwt_secret() -> None:
+    """dev/test 必须保持 fresh checkout 可运行：不因弱密钥被拦。"""
+
+    for env in ("dev", "test"):
+        settings = Settings(env=env, _env_file=None)
+        assert settings.jwt_secret == "dev-insecure-secret-change-me", env

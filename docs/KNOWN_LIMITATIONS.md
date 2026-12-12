@@ -9,9 +9,9 @@
 
 | # | 问题 | 证据 | 影响 | 建议 |
 |---|---|---|---|---|
-| S1 | **JWT 弱密钥无强制校验** | `.env.example:36` 注释声称 prod 会强制校验，但代码中没有对应 validator | prod 若沿用默认 `dev-insecure-...` 值，可被离线伪造任意身份 JWT | 加 config validator，prod 下拒绝默认值 |
-| S2 | **授权模型不统一** | `evaluation`/`ingestion`/`knowledge`/`tutor` 等模块用 JWT 里的 `role` 判断权限，但正常签发流程永远签不出 `role="admin"` | "合法管理员进不去、伪造 token 进得去"；测试因用开发头绕过而全绿 | 统一改为查 DB 的 `platform_role` / 成员资格 |
-| S3 | **前端判分可能写错证据** | `frontend/src/modules/practice/judge.ts` 不认 `expected` 键、不支持 `1/2` 分数、不做全半角归一 | 正确答案可能被判错并提交到 `POST /attempts`，污染认知状态 | 修正判分键名与归一化 |
+| S1 | ~~**JWT 弱密钥无强制校验**~~ **已修复（2026-12-12）** | 原：`.env.example:36` 注释声称 prod 会强制校验，但代码中没有 validator | 修复前：prod 沿用默认 `dev-insecure-...` 可被离线伪造任意身份 JWT | 现：`kernel/config/settings.py` 的 `model_validator` 在 `env=prod` 拒绝 `dev-insecure-*` 前缀、`change-me`/`secret`/`changeme` 与长度 <32 的密钥（dev/test 保持宽松）；`tests/kernel/test_config.py` 覆盖 |
+| S2 | ~~**授权模型不统一**~~ **已修复（2026-12-12）** | 原：`evaluation`/`ingestion`/`knowledge`/`tutor` 用 JWT 里的 `role` 判断权限，正常签发流程永远签不出 `role="admin"` | 修复前：「合法管理员进不去、伪造 token 进得去」；测试因用开发头绕过而全绿 | 现：四个模块查 DB 的 `platform_role` + `space_memberships.role`，claim 只在 DB 无此用户时兜底；`tests/modules/test_authz_matrix.py` 覆盖 |
+| S3 | ~~**前端判分可能写错证据**~~ **已修复（2026-12-12）** | 原：`practice/judge.ts` 不认 `expected` 键、不支持 `1/2` 分数、不做全半角归一 | 修复前：正确答案可能被判错并提交到 `POST /attempts`，污染认知状态 | 现：支持 `expected` 键、`1/2` 与小数互认、NFKC 全半角、空白/末尾标点归一、0 分母保护；`practice/judge.test.ts` + `JudgePanel` 用例覆盖（前端 21 文件 / 218 测试全绿） |
 | S4 | 外发白名单 fail-open 且只校验通道名不校验目标地址 | `platform` 配置 + 网关路由 | 能改配置的管理员可把网关指向内网/元数据地址（SSRF 面） | 校验目标 URL 白名单 |
 | S5 | prod 仍暴露 `/docs`、`/redoc`；登出只撤 refresh 不撤 access（15 分钟窗口） | `app/main.py`、identity 服务 | 信息暴露 + 令牌窗口 | prod 关闭文档；考虑 access 黑名单 |
 
@@ -108,4 +108,33 @@ CI 的绿灯覆盖不到这些（head 不校验、迁移只查 7 张表、compos
 5. **`pricing` 仍是未知**：结构对了，但没有任何一条经过官方页面核对的价格；线上调用依旧 `unpriced`。
 6. **图片型 DOCX / PDF 无正文**：已改为 `needs_cloud=true`（`no_text_layer`），不会以高置信入库；但没有 OCR，仍无法本地还原。
 7. **本地解析有硬上限（2026-12-07 评审加）**：PDF ≤ 300 页、DOCX 解压后 ≤ 256 MB / ≤ 5000 条目；超限按 `ProviderDisabled` 交给云通道（没有云通道时任务失败，不会硬扛）。`.docm` 宏变体虽然能解析，但**上传白名单刻意不放行**。
+
+---
+
+## 九、2026-12-12 AB 合并整改记录（本节覆盖上面过时的条目）
+
+本轮关闭的差距（代码 + 测试均已落地；详细命令与输出见 `gap_fix/release/REPORT.md`）：
+
+| 原差距 | 现状 | 证据 |
+|---|---|---|
+| S1 prod JWT 弱密钥无校验 | 已修复：prod 拒绝默认/弱密钥，dev/test 不变 | `backend/app/kernel/config/settings.py`；`backend/tests/kernel/test_config.py`（25 passed） |
+| S2 授权不统一、信任令牌 `role` | 已修复：evaluation/ingestion/knowledge/tutor 改查 DB；开发头仅保留 non-prod 兼容 | `backend/tests/modules/test_authz_matrix.py`（5 passed） |
+| 登录/刷新/改密无审计 | 已实现：登录成功/失败、refresh、改密、邀请创建/接受、删号均写 `audit_logs`；审计失败不阻断主流程，另写一行 journal | `backend/app/modules/identity/audit.py`；`backend/tests/modules/test_identity.py`（40 passed） |
+| 无数据导出/级联删除 | 已实现：`GET /api/v1/identity/me/export`（JSON 附件全量个人数据）、`DELETE /api/v1/identity/me`（级联清个人数据、账号匿名化停用、保留审计与空间成员行） | `backend/app/modules/identity/privacy.py`；`test_identity.py` 数据主权用例 |
+| systemd 无 `OnFailure=`、无心跳/磁盘/备份告警 | 已实现：`alerts_check.sh`（心跳 5 分钟、磁盘 >85%、备份 >36h，`--dry-run`）、`notify_failure.sh`（恒退出 0）、三个 service 的 drop-in、`personal-ai-alerts.timer`、`personal-ai-notify@.service`；README 有安装与手工验证步骤 | `deploy/scripts/`、`deploy/systemd/`、`deploy/README.md` |
+| `/metrics` N+1（约 13 SQL/次） | 已实现：单会话 + 1 条聚合 + 1 条 UNION ALL = 精确 3 SQL；指标族名不变 | `backend/app/modules/platform/metrics.py`；`backend/tests/modules/test_platform_ops.py::test_metrics_collection_merges_into_three_sql_statements` |
+| `load_samples` 全历史无上限 | 已实现：默认 30 天窗口 + 上限 5000（可注入 `now` 便于测试）；超大样本 P95 有回归用例 | `backend/app/modules/attempts/service.py`；`backend/tests/modules/test_attempts.py` |
+| 知识图谱只覆盖 3 学科、题-知识点关联仅 71 条 | 已补：`knowledge_nodes` 14,677（+4,978）、`knowledge_edges` 13,153（+9,670）、`knowledge_node_questions` 200,534、`questions.knowledge_point_ids` 非空 112,298（55.8%）；语文/英语/科学 100%、历史 97.7%、地理 96.4%、政治 92.5%；孤儿/重复/悬挂 0，新增链路 `review_status=pending` | `gap_fix/knowledge/REPORT.md`、`verify/knowledge_check.py` 输出 |
+| 教材目录/课程大纲未入库 | 已入库 `curriculum_topics`/`curriculum_outlines` 各 53 条、`source_documents` 51 条（幂等）；大学物理（马文蔚第 7 版）、大学化学（大连理工《无机化学》第 6 版）按热门版本补全目录；57 册中 35 册同版本已在库，11 册新解析 306 行，**46 册仍缺**（22 册扫描无文本层、24 册字体编码/多栏，无 OCR 不硬造） | `gap_fix/material/REPORT.md`、`C:\Users\ASUS\Desktop\人工收集清单_20261212_补版.xlsx` |
+| 题目图片不渲染 | 已实现：`question_assets`（Alembic 018）+ `/questions/{id}/assets`、`/assets/{id}/file`；前端 `QuestionAssets` 懒加载、缺失角标、点击放大、404 占位；实测 606×128 JPEG 12,106 B、sha256 一致 | `backend/app/modules/questions/assets.py`、`frontend/src/modules/questions/QuestionAssets.tsx`、`gap_fix/verify/assets_live.txt` |
+
+**仍然存在的限制（不要误读成本轮已修）**：
+
+1. ~~**邀请落地页 `/invite?token=` 仍未实现**~~ **已实现（2026-12-12）**：`frontend/src/modules/auth/InvitePage.tsx` + `/invite` 路由；覆盖成功/不存在/过期/邮箱不匹配/网络失败/未登录/无 token 七类状态，`InvitePage.render.test.tsx` 14 条单测；后端接受接口与审计沿用既有实现。
+2. **导出文件「可被重新导入」未实现**：导出格式稳定，但没有 import API/CLI；验收项只到「可解析、字段完整」。
+3. **告警通道需要线上配置**：脚本/单元已就绪，但 `HEARTBEAT_URL`、`NOTIFY_WEBHOOK_URL`、`APP_ALERTS_NOTIFY_COMMAND` 要在服务器 `.env` 里填真实值，否则告警只进 journal，不会真的发出去。
+4. **N+1 指标测试锁的是 SQL 条数，不是真实 PG 延迟**：本机 SQLite 下断言 ≤3 条；线上 PG 仍需一次压测复核（本轮无 PG 环境）。
+5. **S1 的 prod 校验只覆盖 `Settings` 构造路径**：若有代码绕过 `Settings` 直连 JWT 库，不受该校验约束（当前仓库无此路径）。
+6. **直连第三方 OpenAI 兼容端点时没有别名映射**：默认空间模型别名 `tutor_quality`/`tutor_lite` 只对自建网关有意义；直连 DashScope/DeepSeek 时须把空间配置（`PUT /api/v1/tutor/llm/config`，设置页同一个）改成真实模型名（如 `qwen-plus`），否则网关返回 400、导师降级为友好失败（`llm_bad_request`）。本机已改为 `qwen-plus` / 回退 `qwen-turbo` 并实测 `reply_source=llm`。
+7. **第三方模型未进 pricing 表**：`llm/cost` 会显示 `unpriced_calls > 0`、`cost_credits=null`；预算上限仍按调用次数/类目统计，不影响调用与熔断，但金额口径暂不可用。
 

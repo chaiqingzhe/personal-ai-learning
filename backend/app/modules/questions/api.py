@@ -11,6 +11,7 @@ from typing import Any, Union
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi.responses import FileResponse
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,9 +19,11 @@ from app.kernel.contracts.context import RequestContext
 from app.kernel.db.database import Database
 from app.kernel.errors import Forbidden, NotFound, ServiceNotFound
 from app.kernel.http.security import space_guard
+from app.modules.questions.assets import asset_file_path, asset_file_url, mime_for_path
 from app.modules.questions.contracts import QuestionBankService
 from app.modules.questions.models import (
     Question,
+    QuestionAsset,
     QuestionContribution,
     QuestionReviewEvent,
     QuestionVersion,
@@ -34,6 +37,8 @@ from app.modules.questions.schemas import (
     ImportItemResult,
     ImportRequest,
     ImportResultOut,
+    QuestionAssetListOut,
+    QuestionAssetOut,
     QuestionCreateIn,
     QuestionDeleteOut,
     QuestionListOut,
@@ -733,6 +738,75 @@ async def publish_question(
         note=payload.note if payload is not None else None,
     )
     return _question_out(record)
+
+
+# ------------------------------------------------------- 图片资源（question_assets）
+def _asset_out(row: QuestionAsset) -> QuestionAssetOut:
+    """图片资源投影；只有 ``bound`` 且落盘路径非空的行才给下载 URL。"""
+
+    has_file = row.status == "bound" and bool(row.storage_relpath)
+    return QuestionAssetOut(
+        id=row.id,
+        asset_kind=row.asset_kind,
+        role=row.role,
+        status=row.status,
+        url=asset_file_url(row.id) if has_file else None,
+        width=row.width,
+        height=row.height,
+        page_index=row.page_index,
+        sha256=row.sha256,
+    )
+
+
+@router.get(
+    "/assets/{asset_id}/file",
+    response_class=FileResponse,
+    responses={404: {"description": "图片不存在或未落盘"}},
+)
+async def get_question_asset_file(
+    asset_id: UUID,
+    ctx: RequestContext = Depends(space_guard),
+    database: Database = Depends(get_database),
+) -> FileResponse:
+    """按绑定行返回图片文件；``missing`` / 文件缺失统一 404，不泄露存储布局。"""
+
+    async with database.session() as session:
+        row = await session.get(QuestionAsset, asset_id)
+        if row is None:
+            raise NotFound(code="asset_not_found", message="图片资源不存在")
+        if row.status != "bound" or not row.storage_relpath:
+            raise NotFound(
+                code="asset_file_not_found", message="图片文件不存在"
+            )
+        path = asset_file_path(row.storage_relpath)
+        mime = row.mime or mime_for_path(row.storage_relpath)
+    if path is None or not path.is_file():
+        raise NotFound(code="asset_file_not_found", message="图片文件不存在")
+    return FileResponse(path, media_type=mime)
+
+
+@router.get("/{question_id}/assets", response_model=QuestionAssetListOut)
+async def list_question_assets(
+    question_id: UUID,
+    ctx: RequestContext = Depends(space_guard),
+    database: Database = Depends(get_database),
+) -> QuestionAssetListOut:
+    """一题的全部图片资源，按页序（无页码的排最后）返回；缺图行 url 为 null。"""
+
+    async with database.session() as session:
+        await _load_active_question(session, question_id)
+        stmt = (
+            select(QuestionAsset)
+            .where(QuestionAsset.question_id == question_id)
+            .order_by(
+                QuestionAsset.page_index.is_(None),
+                QuestionAsset.page_index.asc(),
+                QuestionAsset.created_at.asc(),
+                QuestionAsset.id.asc(),
+            )
+        )
+        rows = (await session.execute(stmt)).scalars().all()
+        return QuestionAssetListOut(items=[_asset_out(row) for row in rows])
 
 
 # ------------------------------------------------------------------ single item

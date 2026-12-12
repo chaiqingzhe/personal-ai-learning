@@ -74,6 +74,7 @@ from app.modules.platform.metrics import (
     CONTENT_TYPE,
     REQUEST_METRICS,
     RequestMetrics,
+    collect_all,
     render_exposition,
     Family,
     Sample,
@@ -938,6 +939,50 @@ def test_metrics_endpoint_returns_parseable_text(client) -> None:
 def test_metrics_endpoint_requires_admin(client) -> None:
     forbidden = client.get(f"{BASE}/metrics", headers=headers(role="member"))
     assert forbidden.status_code == 403
+
+
+async def test_metrics_collection_merges_into_three_sql_statements(db) -> None:
+    """N+1 栅栏：12 个 collector 合并到 1 个会话 / 整条 ``/metrics`` ≤ 3 条 SQL。
+
+    历史实现每个 collector 各开一个 session（约 13 条 SQL）；现在 ping 1 条 +
+    快照 2 条（标量子查询聚合 + ``UNION ALL`` 分组），与表数量无关。
+    """
+
+    from sqlalchemy import event as sa_event
+
+    statements: list[str] = []
+
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(" ".join(statement.split()))
+
+    engine = db.engine.sync_engine
+    sa_event.listen(engine, "before_cursor_execute", _record)
+    try:
+        body = await collect_all(db)
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", _record)
+
+    parsed = parse_exposition(body)
+    for family in (
+        "platform_db_up",
+        "platform_worker_heartbeat_age_seconds",
+        "platform_parse_tasks",
+        "platform_llm_calls_24h",
+        "platform_llm_tokens_24h",
+        "platform_llm_cost_credits_24h",
+        "platform_llm_unpriced_calls_24h",
+        "platform_agent_tasks_24h",
+        "platform_errors_24h",
+        "platform_error_ratio_24h",
+        "platform_confirmations",
+        "platform_workflow_awaiting_approval",
+    ):
+        assert family in parsed, family
+
+    assert len(statements) <= 3, [s[:120] for s in statements]
+    # 一条 UNION ALL 分组 + 一条标量子查询聚合（其余只有 ping）。
+    assert sum("UNION ALL" in statement.upper() for statement in statements) == 1
+    assert len(statements) == 3, [s[:120] for s in statements]
 
 
 # ---------------------------------------------------------------------------

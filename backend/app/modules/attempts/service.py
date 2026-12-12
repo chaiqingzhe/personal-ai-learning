@@ -23,7 +23,7 @@ import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -96,6 +96,12 @@ ADMIN_ROLES: frozenset[str] = frozenset({"admin", "owner"})
 
 #: 单次重算/更正时按考点加载历史事件的上限，防止异常账号把请求拖死。
 MAX_REPLAY_EVENTS = 20_000
+
+#: 证据重放采样默认只回看最近 N 天，避免老账号全历史扫描（P0 性能项）。
+DEFAULT_SAMPLE_WINDOW_DAYS = 30
+
+#: 单次采样硬上限（无论调用方传入多大都夹到该值），与时间窗一起构成双保险。
+MAX_SAMPLE_LIMIT = 5_000
 
 #: E3 复测降权标记（planning 复测任务 payload 的 ``retest_degraded``）。
 #:
@@ -379,6 +385,8 @@ class StateRepository:
         knowledge_point_ids: Sequence[UUID],
         *,
         limit: int = MAX_REPLAY_EVENTS,
+        window_days: int | None = DEFAULT_SAMPLE_WINDOW_DAYS,
+        now: datetime | None = None,
     ) -> dict[UUID, list[EvidenceSample]]:
         """**一次** ``IN`` 查询取多个考点的证据样本（逐考点过滤下推到 SQL）。
 
@@ -386,22 +394,34 @@ class StateRepository:
         并截断到 ``limit``（异常账号保护）。被更正事件（``corrects_attempt_id``
         指向的原事件）在重放时视为作废。一次 2 考点作答因此只发 1 条历史查询，
         而不是每考点各扫一遍用户全历史再在 Python 侧过滤。
+
+        ``window_days`` 默认只回看最近 30 天（老账号/压测账号不再全历史扫描），
+        传 ``None`` 表示不限时间窗（离线全量重算用）。``limit`` 一律夹到
+        :data:`MAX_SAMPLE_LIMIT` 以内，避免调用方传入超大值把进程打满。
         """
 
         points = tuple(dict.fromkeys(knowledge_point_ids))
         if not points:
             return {}
+        effective_limit = max(1, min(int(limit), MAX_SAMPLE_LIMIT))
+        clauses = [
+            models.AttemptEvent.user_id == user_id,
+            cls._involves_any(points),
+        ]
+        if window_days is not None and int(window_days) > 0:
+            anchor = now or utcnow()
+            clauses.append(
+                models.AttemptEvent.created_at
+                >= anchor - timedelta(days=int(window_days))
+            )
         result = await session.execute(
             select(models.AttemptEvent)
-            .where(
-                models.AttemptEvent.user_id == user_id,
-                cls._involves_any(points),
-            )
+            .where(*clauses)
             .order_by(
                 models.AttemptEvent.created_at.desc(),
                 models.AttemptEvent.attempt_id.desc(),
             )
-            .limit(limit)
+            .limit(effective_limit)
         )
         rows = list(result.scalars().all())
         voided = {row.corrects_attempt_id for row in rows if row.corrects_attempt_id}
@@ -414,8 +434,8 @@ class StateRepository:
                 if cls._event_involves(row, point):
                     grouped[point].append(sample)
         for point, samples in grouped.items():
-            if len(samples) > limit:
-                grouped[point] = samples[:limit]
+            if len(samples) > effective_limit:
+                grouped[point] = samples[:effective_limit]
         return grouped
 
     @classmethod
@@ -426,12 +446,19 @@ class StateRepository:
         knowledge_point_id: UUID,
         *,
         limit: int = MAX_REPLAY_EVENTS,
+        window_days: int | None = DEFAULT_SAMPLE_WINDOW_DAYS,
+        now: datetime | None = None,
     ) -> list[EvidenceSample]:
         """单考点样本（``load_samples_many`` 的单点便捷包装）。"""
 
         return (
             await cls.load_samples_many(
-                session, user_id, (knowledge_point_id,), limit=limit
+                session,
+                user_id,
+                (knowledge_point_id,),
+                limit=limit,
+                window_days=window_days,
+                now=now,
             )
         ).get(knowledge_point_id, [])
 
@@ -612,7 +639,9 @@ class StateRepository:
         # 历史标记（E4 通过 / 近 60 天 E5 通过 / E2/E3 存在）来自回看，
         # 但不重算 A/B——「状态只存 A,B,as_of」的增量口径。
         if history is None:
-            history = await self.load_samples(session, user_id, knowledge_point_id)
+            history = await self.load_samples(
+                session, user_id, knowledge_point_id, now=now
+            )
         history_state = replay(
             history,
             prior=Prior(alpha=state.prior_alpha, beta=state.prior_beta),
@@ -649,7 +678,9 @@ class StateRepository:
             row=row,
         )
         if samples is None:
-            samples = await self.load_samples(session, user_id, knowledge_point_id)
+            samples = await self.load_samples(
+                session, user_id, knowledge_point_id, now=now
+            )
         state = replay(
             samples,
             prior=Prior(alpha=float(row.prior_alpha), beta=float(row.prior_beta)),
@@ -1081,7 +1112,7 @@ class SqlEvidenceEventStore(EvidenceEventStore):
                         session, event.user_id, knowledge_point_ids
                     )
                     histories = await self._states.load_samples_many(
-                        session, event.user_id, knowledge_point_ids
+                        session, event.user_id, knowledge_point_ids, now=now
                     )
                     for knowledge_point_id in knowledge_point_ids:
                         snapshots.append(
@@ -1286,7 +1317,7 @@ class SqlEvidenceEventStore(EvidenceEventStore):
                         session, event.user_id, knowledge_point_ids
                     )
                     histories = await self._states.load_samples_many(
-                        session, event.user_id, knowledge_point_ids
+                        session, event.user_id, knowledge_point_ids, now=now
                     )
                     for knowledge_point_id in knowledge_point_ids:
                         snapshots.append(

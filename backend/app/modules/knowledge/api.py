@@ -61,16 +61,63 @@ RequireContext = Annotated[RequestContext, Depends(space_guard)]
 
 # Roles allowed to mutate the public graph / capability taxonomy.
 WRITE_ROLES: frozenset[str] = frozenset({"admin", "teacher", "owner"})
+SPACE_WRITE_ROLES: frozenset[str] = frozenset({"teacher", "owner"})
 
 
-async def require_editor(ctx: RequireContext) -> RequestContext:
-    """Write endpoints require admin / teacher / owner."""
+async def _db_roles(
+    request: Request, ctx: RequestContext
+) -> tuple[str | None, str | None]:
+    """从数据库读 ``(platform_role, space_role)``。
 
-    if ctx.role not in WRITE_ROLES:
+    返回 ``(None, None)`` 表示 identity 查不到这个用户（例如 dev header 造的
+    临时身份），调用方才回退到 JWT/header 的 role claim。只要 DB 里有用户行，
+    就以 DB 为准——S2：授权不再信任 token 里的 role 字符串。
+    """
+
+    from app.modules.identity.contracts import IdentityService
+
+    if ctx.user_id is None:
+        return None, None
+    try:
+        identity = request.app.state.ctx.with_module("knowledge").get_service(
+            IdentityService
+        )
+        user = await identity.get_user(ctx, ctx.user_id)
+    except Exception:  # noqa: BLE001 - identity 不可用/dev 身份 → claim 兜底
+        return None, None
+
+    space_role: str | None = None
+    if ctx.space_id is not None:
+        try:
+            membership = await identity.get_membership(
+                ctx, ctx.space_id, ctx.user_id
+            )
+        except Exception:  # noqa: BLE001 - 读成员失败按非成员处理
+            membership = None
+        if membership is not None and membership.status == "active":
+            space_role = membership.role
+    return (user.platform_role or "").strip().lower(), space_role
+
+
+async def require_editor(request: Request, ctx: RequireContext) -> RequestContext:
+    """写接口要求平台 admin 或 space owner/teacher（以 DB 为准，S2）。"""
+
+    platform_role, space_role = await _db_roles(request, ctx)
+    if platform_role is None:
+        # DB 里查不到该用户：保留 dev header / 测试夹具的 role claim 语义。
+        allowed = (ctx.role or "").strip().lower() in WRITE_ROLES
+    else:
+        allowed = platform_role == "admin" or space_role in SPACE_WRITE_ROLES
+    if not allowed:
         raise Forbidden(
             "write_requires_role",
             "该接口需要 admin / teacher / owner 角色",
-            details={"role": ctx.role, "required": sorted(WRITE_ROLES)},
+            details={
+                "role": ctx.role,
+                "platform_role": platform_role,
+                "space_role": space_role,
+                "required": sorted(WRITE_ROLES),
+            },
         )
     return ctx
 

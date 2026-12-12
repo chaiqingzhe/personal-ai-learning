@@ -1,0 +1,35 @@
+[Unit]
+# 部署健康巡检（RELEASE_CHECKLIST 1.4）：心跳新鲜度 / 磁盘 >85% / 备份 >36h。
+# 每 5 分钟由 personal-ai-alerts.timer 触发；有告警时 alerts_check.sh 退出 1，
+# systemd 记为 failed，再由下面的 OnFailure 转通知。
+Description=Personal AI Learning System - deploy health alerts (heartbeat/disk/backup)
+Documentation=file://<DEPLOY_DIR>/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+OnFailure=personal-ai-notify@%n.service
+
+[Service]
+Type=oneshot
+User=personal-ai
+Group=personal-ai
+WorkingDirectory=<DEPLOY_DIR>
+# `-`：允许没有 .env 的机器只靠 Environment/CLI 配置。通知命令（如邮件/IM 转发）
+# 建议写在 .env 的 APP_ALERTS_NOTIFY_COMMAND，脚本会把一行摘要作为唯一参数传入。
+EnvironmentFile=-<DEPLOY_DIR>/.env
+ExecStart=/bin/bash <DEPLOY_DIR>/deploy/scripts/alerts_check.sh
+TimeoutStartSec=120
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# 只读部署目录（读备份状态文件/心跳文件）；巡检本身不写文件。
+ReadOnlyPaths=<DEPLOY_DIR>
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=personal-ai-alerts
+
+[Install]
+WantedBy=multi-user.target

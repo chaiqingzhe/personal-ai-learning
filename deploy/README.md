@@ -32,3 +32,64 @@ sed -i "s|<PI_HOST>|192.0.2.10|g; s|<DEPLOY_USER>|personalai|g; s|<SSH_KEY_NAME>
 ## 一个重要的诚实提醒
 
 `docs/` 下的历史审计与"已上线/已验收"文档（`FINAL_STATUS.md`、`VERIFICATION.md`、`audits/` 等）记录的是**作者个人服务器在某个历史时间点的状态**，其中部分结论与当前代码并不一致（例如模块数、迁移版本、前端产物哈希）。它们应当作为**开发过程档案**阅读，不要当作当前部署的验收依据。真正的当前状态以 `docs/QUICKSTART.md` 和代码本身为准。
+
+## 告警与失败通知（RELEASE_CHECKLIST 1.4）
+
+新增文件：
+
+| 文件 | 作用 |
+|---|---|
+| `deploy/scripts/alerts_check.sh` | 巡检三项：心跳新鲜度、磁盘水位 >85%、备份新鲜度 >36h；`--dry-run` 只打印不通知 |
+| `deploy/scripts/notify_failure.sh` | systemd `OnFailure=` 钩子；发 webhook / 自定义命令 / logger；**永远退出 0** |
+| `deploy/systemd/personal-ai-alerts.service` + `.timer` | 每 5 分钟跑一次巡检；巡检退出码 1 = 有告警 |
+| `deploy/systemd/personal-ai-notify@.service` | 失败通知模板 unit，被各 `OnFailure=` 实例化 |
+| `deploy/systemd/personal-ai-{backend,worker,backup}.service.d/onfailure.conf` | 给已有 unit 挂 `OnFailure=personal-ai-notify@%n.service` |
+
+安装（在服务器上、仓库根目录）：
+
+```bash
+sudo install -m 0644 deploy/systemd/personal-ai-alerts.service \
+    deploy/systemd/personal-ai-alerts.timer \
+    deploy/systemd/personal-ai-notify@.service /etc/systemd/system/
+sudo install -d /etc/systemd/system/personal-ai-backend.service.d \
+    /etc/systemd/system/personal-ai-worker.service.d \
+    /etc/systemd/system/personal-ai-backup.service.d
+for unit in backend worker backup; do
+  sudo install -m 0644 "deploy/systemd/personal-ai-${unit}.service.d/onfailure.conf" \
+      "/etc/systemd/system/personal-ai-${unit}.service.d/onfailure.conf"
+done
+sudo systemctl daemon-reload
+sudo systemctl enable --now personal-ai-alerts.timer
+# 读 journal 需要 systemd-journal 组权限：
+sudo usermod -aG systemd-journal personal-ai
+```
+
+在 `<DEPLOY_DIR>/.env` 里配置巡检与通知（都可选，但**至少配一个通知通道**，否则告警只进 journal）：
+
+| 环境变量 | 默认 | 说明 |
+|---|---|---|
+| `HEARTBEAT_URL` | 空 | 外部 dead-man 探针地址（healthchecks.io 等）；配置后优先于心跳文件 |
+| `HEARTBEAT_FILE` | `<DEPLOY_DIR>/backups/.heartbeat` | 未配 URL 时检查该文件 mtime；由 cron/探针每 5 分钟 `touch` |
+| `HEARTBEAT_MAX_AGE_SECONDS` | `300` | 心跳过期阈值（5 分钟） |
+| `DISK_PATHS` | `<DEPLOY_DIR>` | 空格/逗号分隔的检查路径 |
+| `DISK_MAX_PERCENT` | `85` | 磁盘水位告警阈值 |
+| `BACKUP_STATE_FILE` | `<DEPLOY_DIR>/backups/.last_backup.json` | `scripts.backup` 写出的状态文件 |
+| `BACKUP_MAX_AGE_HOURS` | `36` | 备份新鲜度阈值 |
+| `APP_ALERTS_NOTIFY_COMMAND` | 空 | 巡检告警通知命令，参数为一行摘要（例如 `curl` 转发 / `mail -s`） |
+| `NOTIFY_WEBHOOK_URL` | 空 | `notify_failure.sh` 的 JSON webhook |
+| `NOTIFY_COMMAND` | 空 | `notify_failure.sh` 的自定义命令 |
+
+手工验证（不改服务、不发外部请求）：
+
+```bash
+bash deploy/scripts/alerts_check.sh --dry-run
+bash deploy/scripts/notify_failure.sh personal-ai-backend.service 1 --dry-run
+
+# 真实触发一次（会走通知通道）：
+sudo systemctl stop personal-ai-backend
+systemctl --failed
+systemctl status 'personal-ai-notify@personal-ai-backend.service'
+sudo systemctl start personal-ai-backend
+```
+
+`alerts_check.sh` 的退出码约定：`0` = 全部通过（`--dry-run` 恒为 0）；`1` = 至少一项告警；`2` = 参数/环境错误。`notify_failure.sh` 恒为 `0`，避免「通知失败」递归触发 `OnFailure`。

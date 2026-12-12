@@ -1,0 +1,14 @@
+[Unit]
+# 部署健康巡检定时器（RELEASE_CHECKLIST 1.4）：开机 2 分钟后首次跑，之后每 5 分钟。
+# 用 OnUnitActiveSec 而不是 OnCalendar，保证「上次跑完 5 分钟后」再跑，避免长任务叠加。
+Description=Run Personal AI deploy health alerts every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=personal-ai-alerts.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

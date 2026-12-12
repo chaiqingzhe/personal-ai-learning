@@ -284,9 +284,14 @@ def test_stage_profiles_cover_vocational_and_adult() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_prod_rejects_default_dev_jwt_secret() -> None:
-    """prod 沿用开发默认 ``dev-insecure-*`` 密钥时必须启动失败。"""
+def test_prod_rejects_default_dev_jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    """prod 沿用开发默认 ``dev-insecure-*`` 密钥时必须启动失败。
 
+    CI 会注入 ``APP_JWT_SECRET``（≠ 开发默认值），所以先把该环境变量摘掉，
+    否则这里测到的是 CI 的强密钥，prod 自然不报错（2026-12-12 CI 红）。
+    """
+
+    monkeypatch.delenv("APP_JWT_SECRET", raising=False)
     with pytest.raises(ValueError, match="APP_JWT_SECRET"):
         Settings(env="prod", _env_file=None)
 
@@ -310,9 +315,13 @@ def test_prod_accepts_strong_jwt_secret() -> None:
     assert settings.env == "prod"
 
 
-def test_dev_and_test_keep_weak_default_jwt_secret() -> None:
-    """dev/test 必须保持 fresh checkout 可运行：不因弱密钥被拦。"""
+def test_dev_and_test_keep_weak_default_jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    """dev/test 必须保持 fresh checkout 可运行：不因弱密钥被拦。
 
+    同样先摘掉 ``APP_JWT_SECRET``：CI 注入的强密钥会让默认值断言失败。
+    """
+
+    monkeypatch.delenv("APP_JWT_SECRET", raising=False)
     for env in ("dev", "test"):
         settings = Settings(env=env, _env_file=None)
         assert settings.jwt_secret == "dev-insecure-secret-change-me", env

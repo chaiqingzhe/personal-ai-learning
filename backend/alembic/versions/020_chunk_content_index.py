@@ -1,6 +1,6 @@
 """knowledge_chunks(space_id, content) 覆盖索引：让关键词召回不再读整行
 
-Revision ID: 020_knowledge_chunk_content_index
+Revision ID: 020_chunk_content_index
 Revises: 019_question_tags
 Create Date: 2026-12-13
 
@@ -25,7 +25,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "020_knowledge_chunk_content_index"
+revision: str = "020_chunk_content_index"
 down_revision: str | Sequence[str] | None = "019_question_tags"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

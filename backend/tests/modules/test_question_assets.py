@@ -178,12 +178,21 @@ def _versions(path: Path) -> set[str]:
         return {row[0] for row in connection.execute("SELECT version_num FROM alembic_version")}
 
 
+def _script_heads() -> set[str]:
+    """当前迁移链的 head 集合（不写死版本号，迁移新增后本测试无需改）。"""
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    return set(ScriptDirectory.from_config(Config(str(BACKEND_ROOT / "alembic.ini"))).get_heads())
+
+
 def test_migration_creates_and_drops_question_assets(tmp_path: Path) -> None:
     db_path = tmp_path / "migration.db"
     database_url = f"sqlite+aiosqlite:///{db_path.as_posix()}"
 
     _run_alembic(database_url, "upgrade", "head")
-    assert _versions(db_path) == {"018_question_assets"}
+    assert _versions(db_path) == _script_heads()
     assert _table_exists(db_path, "question_assets")
 
     columns = _columns(db_path, "question_assets")
@@ -231,7 +240,7 @@ def test_migration_creates_and_drops_question_assets(tmp_path: Path) -> None:
     assert not _table_exists(db_path, "question_assets")
 
     _run_alembic(database_url, "upgrade", "head")
-    assert _versions(db_path) == {"018_question_assets"}
+    assert _versions(db_path) == _script_heads()
     assert _table_exists(db_path, "question_assets")
 
 

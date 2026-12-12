@@ -165,6 +165,11 @@ class KnowledgeChunk(Base, SpaceScopedMixin):
             name="uq_knowledge_chunks_source_gen_hash",
         ),
         Index("ix_knowledge_chunks_space_index_version", "space_id", "index_version"),
+        # 关键词召回专用：SQLite 上 ``(space_id, content)`` 覆盖索引让 LIKE 变成
+        # index-only scan（79k 行 20s → 0.1s），避免为了取 content 而把整行
+        # （含 22KB embedding JSON）读出来。生产 PG 走 pgvector + pg_trgm，见
+        # ``020_knowledge_chunk_content_index`` 迁移说明。
+        Index("ix_knowledge_chunks_space_content", "space_id", "content"),
     )
 
     id: Mapped[UUID] = mapped_column(

@@ -388,28 +388,52 @@ class HybridRetrievalService(RetrievalService):
         # ``content % :q ORDER BY similarity(content, :q)``; tsvector full-text
         # can replace LIKE as well. The portable ILIKE/LIKE fallback below keeps
         # SQLite tests honest without a dialect-specific second code path.
+        #
+        # 两段式召回（性能关键）：先用 index-only 的 ``select(id)`` 拿到候选 id，
+        # 再按 id 取整行。``(space_id, content)`` 覆盖索引让这一步不读 embedding
+        # JSON —— 79k chunk 的库上从 ~30s 降到 ~0.1s。若在 SQL 里同时 OR 上
+        # title，SQLite 会为每行回表校验 title，覆盖索引失效（实测 8.6s）。
+        # 因此关键词召回只看 content；title 仍参与下面的覆盖率排序（文档名命中
+        # 加分），但不再单独作为召回条件。
         terms = _keyword_terms(query)
         if not terms:
             return [], []
         limit = int(policy.get("keyword_limit", 50))
         # 召回窗口要大于最终名额：先按词项捞候选，再按覆盖率排序取前 limit。
         recall_limit = max(limit, min(limit * 4, 400))
-        stmt = self._scope_query(select(KnowledgeChunk), ctx)
-        stmt = self._apply_filters(stmt, filters, now)
-        title = func.lower(func.coalesce(KnowledgeChunk.title, ""))
-        stmt = stmt.where(
+        id_stmt = self._scope_query(select(KnowledgeChunk.id), ctx)
+        id_stmt = self._apply_filters(id_stmt, filters, now)
+        id_stmt = id_stmt.where(
             or_(
                 *[
                     KnowledgeChunk.content.icontains(term, autoescape=True)
-                    | title.contains(term)
                     for term in terms
                 ]
             )
         )
-        stmt = stmt.order_by(
+        id_stmt = id_stmt.order_by(
             KnowledgeChunk.created_at.desc(), KnowledgeChunk.id
         ).limit(recall_limit)
-        rows = list((await session.execute(stmt)).scalars().all())
+        candidate_ids = list((await session.execute(id_stmt)).scalars().all())
+        if not candidate_ids:
+            return [], terms
+        rows_by_id = {
+            row.id: row
+            for row in (
+                await session.execute(
+                    select(KnowledgeChunk).where(
+                        KnowledgeChunk.id.in_(candidate_ids)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        }
+        rows = [
+            rows_by_id[candidate_id]
+            for candidate_id in candidate_ids
+            if candidate_id in rows_by_id
+        ]
         if len(rows) > 1:
             lowered_query = query.strip().lower()
 

@@ -36,6 +36,18 @@ def test_defaults_contain_all_project_book_sections() -> None:
     assert set(defaults["stage_profiles"]) >= {"middle", "high", "college"}
 
 
+def test_default_embedding_batch_respects_gateway_input_limit() -> None:
+    """DashScope text-embedding-v3 拒绝超过 10 条 input 的请求（400）。
+
+    默认值必须落在网关上限内，否则真实 embedding 全部失败；批量并发由
+    ``llm.embedding.concurrency`` 提供，不靠放大单请求条数。
+    """
+
+    embedding = ConfigRegistry().defaults["llm"]["embedding"]
+    assert 1 <= embedding["batch_size"] <= 10
+    assert embedding["concurrency"] >= 1
+
+
 def test_space_override_deep_merges_and_does_not_leak() -> None:
     registry = ConfigRegistry()
     space = uuid4()

@@ -96,7 +96,9 @@
     "embedding": {
       "model_alias": "embed",
       "dim": 1024,
-      "batch_size": 100
+      "batch_size": 10,
+      "batch_size_note": "DashScope compatible-mode text-embedding-v3 单次最多 10 条输入，超出会返回 400 InvalidParameter：batch size is invalid, it should not be larger than 10。",
+      "concurrency": 8
     },
     "latency_budget_ms": 8000
   },

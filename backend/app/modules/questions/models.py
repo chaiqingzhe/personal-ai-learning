@@ -132,6 +132,25 @@ class Question(Base, UtcTimestamps, SchemaVersionMixin):
     knowledge_point_ids: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list
     )
+    # ---------------------------------------------------------------- 规范化标签
+    # 由 ``app.modules.questions.tagging`` 在导入/回填时写入（019 迁移）。这些列
+    # 让「按年级+学科+知识点+能力配卷」走索引，而不是每次解析 ``source_ref`` JSON。
+    #: 规范化年级：一年级…九年级 / 高一…高三 / 大学 / 未分年级。
+    grade: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    #: 教材学期：上册 / 下册 / 全一册（部分题库没有这个信息）。
+    semester: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: 教材版本：人教版 / 部编版 / 外研版…（部分题库没有这个信息）。
+    edition: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: 课标领域（数与代数 / 图形与几何 / …），大学题按学科大类给。
+    domain: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: 章名，如「第三章 一元一次方程」。
+    chapter: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    #: 单元名，如英语 Unit 3 / 教材单元。
+    unit: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    #: 学科大类（math / medicine / law …），把细碎科目归并后的大类。
+    subject_family: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: Bloom 能力层级：识记 / 理解 / 应用 / 分析 / 评价 / 创造。
+    ability_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
     #: 人工/导入的预设难度；与外部标定回写的 ``statistical_difficulty`` 分离。
     difficulty: Mapped[float | None] = mapped_column(Float, nullable=True)
     #: 外部标定（IRT 等）回写的统计难度；契约默认 NULL，人工 ``difficulty`` 不受影响。
@@ -187,6 +206,9 @@ class Question(Base, UtcTimestamps, SchemaVersionMixin):
         Index("ix_questions_owner", "owner_user_id"),
         Index("ix_questions_status", "status"),
         Index("ix_questions_parent", "parent_question_id"),
+        # 配卷过滤主路径：先按年级+学科缩表，再按知识点/能力精排（019）。
+        Index("ix_questions_grade_subject", "grade", "subject"),
+        Index("ix_questions_ability", "ability_level"),
     )
 
 

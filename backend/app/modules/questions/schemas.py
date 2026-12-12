@@ -65,6 +65,15 @@ class QuestionOut(BaseModel):
     scope: str
     stage_tag: str
     subject: str
+    #: 规范化标签（2026-12-12 起入库即写；旧题由回填脚本补齐后才有值）。
+    grade: str | None = None
+    semester: str | None = None
+    edition: str | None = None
+    domain: str | None = None
+    chapter: str | None = None
+    unit: str | None = None
+    subject_family: str | None = None
+    ability_level: str | None = None
     question_type: str
     stem: str
     options: Any = None

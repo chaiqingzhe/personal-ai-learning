@@ -1074,3 +1074,78 @@ def _context(user_id: UUID, space_id: UUID):
         request_id="test-request",
         trace_id="test-trace",
     )
+
+
+# ------------------------------------------------------- 标签规范（2026-12-12）
+def test_create_question_persists_normalized_tags(
+    client: TestClient, env: QuestionEnv
+) -> None:
+    """入库即打标签：年级/学期/版本/章节/学科大类/能力层级都能回读。"""
+
+    created = _create(
+        client,
+        env.user,
+        stage_tag=env.stage,
+        subject="math",
+        stem="下列不等式组正确的是（ ）",
+        source_ref={
+            "grade": "七年级上册",
+            "semester": "上册",
+            "edition": "人教版",
+            "domain": "数与代数",
+            "chapter": "不等式与不等式组",
+            "unit": "不等式与不等式组",
+            "bloom": "应用",
+        },
+    )
+    assert created["grade"] == "七年级"
+    assert created["semester"] == "上册"
+    assert created["edition"] == "人教版"
+    assert created["domain"] == "数与代数"
+    assert created["chapter"] == "不等式与不等式组"
+    assert created["unit"] == "不等式与不等式组"
+    assert created["subject_family"] == "math"
+    assert created["ability_level"] == "应用"
+
+    # 详情与列表两个读路径都要带上标签（配卷会直接读列表）。
+    detail = client.get(f"{BASE}/{created['question_id']}", headers=env.user)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["ability_level"] == "应用"
+    assert detail.json()["subject_family"] == "math"
+
+    listed = client.get(
+        f"{BASE}/",
+        headers=env.user,
+        params={"grade": "七年级", "ability_level": "应用", "subject_family": "math"},
+    )
+    assert listed.status_code == 200, listed.text
+    payload = listed.json()
+    assert payload["total"] >= 1
+    assert any(
+        item["question_id"] == created["question_id"] for item in payload["items"]
+    )
+
+
+def test_patch_question_recomputes_ability_tag(
+    client: TestClient, env: QuestionEnv
+) -> None:
+    """改了题干，派生的能力层级要跟着重算，不能停在旧值。"""
+
+    created = _create(
+        client,
+        env.user,
+        stage_tag=env.stage,
+        subject="math",
+        stem="以下哪项正确（ ）",
+        source_ref={"grade": "八年级"},
+    )
+    assert created["ability_level"] == "理解"
+
+    patched = client.patch(
+        f"{BASE}/{created['question_id']}",
+        headers=env.user,
+        json={"stem": "请计算该物体的密度，并写出计算过程"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["ability_level"] == "应用"
+    assert patched.json()["grade"] == "八年级"

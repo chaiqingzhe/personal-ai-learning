@@ -49,6 +49,7 @@ from app.modules.questions.models import (
 )
 from app.modules.questions.quality import derive_quality_grade, lower_grade
 from app.modules.questions.schemas import ImportItemIn
+from app.modules.questions.tagging import build_question_tags
 from app.modules.questions.validators import (
     merge_quality_evidence,
     validate_question,
@@ -152,6 +153,15 @@ class QuestionRecord:
     scope: str
     stage_tag: str
     subject: str
+    #: 规范化标签（2026-12-12 起入库即写；老题由回填脚本补齐）。
+    grade: str | None
+    semester: str | None
+    edition: str | None
+    domain: str | None
+    chapter: str | None
+    unit: str | None
+    subject_family: str
+    ability_level: str
     question_type: str
     stem: str
     options: Any
@@ -408,6 +418,10 @@ class SqlQuestionBankService(QuestionBankService):
         scope: str | None = None,
         stage_tag: str | None = None,
         subject: str | None = None,
+        subject_family: str | None = None,
+        grade: str | None = None,
+        ability_level: str | None = None,
+        chapter: str | None = None,
         knowledge_point_id: UUID | None = None,
         quality_grade: str | None = None,
         status: str | None = None,
@@ -435,6 +449,14 @@ class SqlQuestionBankService(QuestionBankService):
             clauses.append(Question.stage_tag == stage_tag)
         if subject:
             clauses.append(Question.subject == subject)
+        if subject_family:
+            clauses.append(Question.subject_family == subject_family)
+        if grade:
+            clauses.append(Question.grade == grade)
+        if ability_level:
+            clauses.append(Question.ability_level == ability_level)
+        if chapter:
+            clauses.append(Question.chapter == chapter)
         if quality_grade:
             clauses.append(Question.quality_grade == quality_grade)
         if status:
@@ -532,6 +554,15 @@ class SqlQuestionBankService(QuestionBankService):
                 raise ValidationFailed(
                     code="empty_patch", message="没有可更新的字段"
                 )
+            # 题目内容/来源一改，派生标签必须同步重算，避免标签与题干对不上。
+            for column, value in build_question_tags(
+                stage_tag=row.stage_tag,
+                subject=row.subject,
+                question_type=row.question_type,
+                source_ref=row.source_ref,
+                stem=row.stem,
+            ).as_columns().items():
+                setattr(row, column, value)
             row.version += 1
             await session.flush()
             await self._write_version(
@@ -1334,16 +1365,27 @@ class SqlQuestionBankService(QuestionBankService):
             ctx, [UUID(item) for item in knowledge_ids]
         )
         source = default_source or str(data.get("source") or "manual")
+        subject = str(data.get("subject") or "general")
         grade = derive_quality_grade(
             await self._creation_evidence(ctx, data.get("quality_evidence"))
         )
+        # 标签规范（2026-12-12）：入库即打年级/学期/版本/领域/章节/单元/学科大类/
+        # 能力层级，规则与存量回填脚本 scripts/backfill_question_tags.py 共用。
+        # 后续扩容导入（题库/教材/试卷）必须走这里，不允许绕过标签落库。
+        tag_columns = build_question_tags(
+            stage_tag=stage,
+            subject=subject,
+            question_type=question_type,
+            source_ref=source_ref,
+            stem=stem,
+        ).as_columns()
         row = Question(
             id=uuid4(),
             scope=scope,
             space_id=space_id,
             owner_user_id=owner_user_id,
             stage_tag=stage,
-            subject=str(data.get("subject") or "general"),
+            subject=subject,
             question_type=question_type,
             stem=stem,
             options=data.get("options"),
@@ -1351,6 +1393,7 @@ class SqlQuestionBankService(QuestionBankService):
             solution_steps=list(data.get("solution_steps") or []),
             error_taxonomy=list(data.get("error_taxonomy") or []),
             knowledge_point_ids=knowledge_ids,
+            **tag_columns,
             difficulty=(
                 float(data["difficulty"])
                 if data.get("difficulty") is not None
@@ -1379,6 +1422,14 @@ class SqlQuestionBankService(QuestionBankService):
             scope=row.scope,
             stage_tag=row.stage_tag,
             subject=row.subject,
+            grade=row.grade,
+            semester=row.semester,
+            edition=row.edition,
+            domain=row.domain,
+            chapter=row.chapter,
+            unit=row.unit,
+            subject_family=row.subject_family or "general",
+            ability_level=row.ability_level or "理解",
             question_type=row.question_type,
             stem=row.stem,
             options=row.options,
@@ -1409,6 +1460,14 @@ class SqlQuestionBankService(QuestionBankService):
                 "owner_user_id": row.owner_user_id,
                 "stage_tag": row.stage_tag,
                 "subject": row.subject,
+                "grade": row.grade,
+                "semester": row.semester,
+                "edition": row.edition,
+                "domain": row.domain,
+                "chapter": row.chapter,
+                "unit": row.unit,
+                "subject_family": row.subject_family,
+                "ability_level": row.ability_level,
                 "question_type": row.question_type,
                 "stem": row.stem,
                 "options": row.options,

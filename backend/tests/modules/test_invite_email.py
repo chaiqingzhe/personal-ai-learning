@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 from email.header import decode_header, make_header
+from email.utils import parsedate_to_datetime
 from typing import Any
 from uuid import uuid4
 
@@ -230,6 +231,10 @@ def test_smtp_sender_builds_and_sends_chinese_invitation(monkeypatch) -> None:  
     subject = str(make_header(decode_header(str(message["Subject"]))))
     assert "邀请你加入学习空间" in subject
     assert "高二物理" in subject
+    # Date / Message-ID 缺一不可：没有 Date，QQ 收件箱时间列为空且排序落到最后。
+    assert message["Date"], "邮件缺少 Date 头"
+    assert parsedate_to_datetime(str(message["Date"])) is not None
+    assert "@" in str(message["Message-ID"])
     body = message.get_content()
     assert "http://127.0.0.1:5173/accept-invitation?token=tok-123" in body
     assert "tok-123" in body

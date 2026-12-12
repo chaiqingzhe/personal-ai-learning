@@ -43,7 +43,7 @@ import smtplib
 import ssl
 from dataclasses import dataclass
 from email.message import EmailMessage
-from email.utils import formataddr
+from email.utils import formataddr, formatdate, make_msgid
 from typing import Protocol, runtime_checkable
 
 from app.kernel.config.settings import Settings
@@ -143,6 +143,12 @@ class SmtpEmailSender:
         # formataddr 负责把中文显示名编码成 RFC 2047（QQ/163 才不会显示乱码）。
         message["From"] = formataddr(("个人 AI 学习系统", self._sender))
         message["To"] = mail.to
+        # Date / Message-ID 不是「可选项」：缺 Date 时收件端按时间排序会把这封排到最后，
+        # QQ 网页收件箱的时间列也是空的（看起来像异常邮件）；缺 Message-ID 还会拉低
+        # 反垃圾评分。两条都由标准库生成，无额外依赖。
+        message["Date"] = formatdate(localtime=True)
+        domain = self._sender.split("@", 1)[1] if "@" in self._sender else None
+        message["Message-ID"] = make_msgid(domain=domain)
         message.set_content(
             f"{inviter} 邀请你以「{role_label}」身份加入学习空间「{mail.space_name}」。\n"
             f"\n"

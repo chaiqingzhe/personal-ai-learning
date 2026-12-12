@@ -117,13 +117,33 @@ class _BrokenSender(_RecordingSender):
 def test_build_email_sender_degrades_to_null_without_credentials() -> None:
     """SMTP 三要素缺任意一项都不发信（尤其防止「只配了 host 就以为能发」）。"""
 
-    assert isinstance(build_email_sender(Settings()), NullEmailSender)
+    # 显式清空三要素，并跳过 .env：开发机可能真的填了授权码（本地 .env 被 gitignore），
+    # 这条用例检验的是「缺项降级」分支，不能依赖「环境里恰好没有 .env」。
     assert isinstance(
-        build_email_sender(Settings(smtp_host="smtp.qq.com")), NullEmailSender
+        build_email_sender(
+            Settings(_env_file=None, smtp_host="", smtp_user="", smtp_password="")
+        ),
+        NullEmailSender,
     )
     assert isinstance(
         build_email_sender(
-            Settings(smtp_host="smtp.qq.com", smtp_user="a@qq.com", smtp_password="")
+            Settings(
+                _env_file=None,
+                smtp_host="smtp.qq.com",
+                smtp_user="",
+                smtp_password="",
+            )
+        ),
+        NullEmailSender,
+    )
+    assert isinstance(
+        build_email_sender(
+            Settings(
+                _env_file=None,
+                smtp_host="smtp.qq.com",
+                smtp_user="a@qq.com",
+                smtp_password="",
+            )
         ),
         NullEmailSender,
     )
@@ -234,6 +254,9 @@ def test_smtp_sender_returns_false_instead_of_raising(monkeypatch) -> None:  # n
 def test_invite_without_smtp_still_returns_token(client: TestClient, app) -> None:  # noqa: ANN001
     """未配 SMTP（默认）：201 + token，email_sent=False。"""
 
+    # 显式注入 Null 实现：本地 .env 可能配了真 SMTP（开发机填了授权码），
+    # 否则这条用例会真的往外发信、还断言不到 False。
+    _identity_service(app)._email_sender = NullEmailSender()
     token = _owner_token(client, app)
     space_id = _create_space(client, app, token)
     response = client.post(

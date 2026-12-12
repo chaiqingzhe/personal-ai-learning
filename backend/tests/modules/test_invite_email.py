@@ -27,6 +27,7 @@ from app.adapters.email_sender import (
     SmtpEmailSender,
     build_accept_url,
     build_email_sender,
+    is_deliverable_recipient,
 )
 from app.kernel.config.settings import Settings
 from app.modules.identity.contracts import IdentityService
@@ -163,6 +164,59 @@ def test_build_email_sender_uses_qq_defaults() -> None:
     assert sender.configured is True
 
 
+def test_build_email_sender_never_sends_in_test_env() -> None:
+    """测试环境即使配了真实 SMTP 也必须降级，避免夹具收件人触发真实退信。
+
+    2026-12-12 事故：pytest 的 ``Settings`` 读到了仓库 ``.env`` 里的 QQ 授权码，
+    测试夹具用 ``*@example.com`` 建邀请 → 真的发信 → 真实邮箱收到约 60 封退信。
+    """
+
+    assert isinstance(
+        build_email_sender(
+            Settings(
+                _env_file=None,
+                env="test",
+                smtp_host="smtp.qq.com",
+                smtp_user="1916715291@qq.com",
+                smtp_password="auth-code",
+            )
+        ),
+        NullEmailSender,
+    )
+
+
+def test_reserved_recipient_domains_are_never_delivered() -> None:
+    for address in (
+        "student1@example.com",
+        "patch_teacher@example.com",
+        "a@sub.example.org",
+        "b@example.net",
+        "c@invalid",
+        "d@localhost",
+        "not-an-address",
+        "",
+    ):
+        assert is_deliverable_recipient(address) is False, address
+    for address in ("real.user@qq.com", "teacher@gmail.com", "a@163.com"):
+        assert is_deliverable_recipient(address) is True, address
+
+
+def test_smtp_sender_skips_reserved_domain_without_connecting(monkeypatch) -> None:  # noqa: ANN001
+    """保留域名必须在建立 SMTP 连接之前就被拦下（否则就会产生退信）。"""
+
+    def _explode(*args: Any, **kwargs: Any):  # noqa: ANN202
+        raise AssertionError("保留域名不应尝试连接 SMTP")
+
+    monkeypatch.setattr("app.adapters.email_sender.smtplib.SMTP_SSL", _explode)
+    sender = SmtpEmailSender(
+        host="smtp.qq.com",
+        port=465,
+        user="1916715291@qq.com",
+        password="auth-code",
+    )
+    assert _run(sender.send_invitation(_invitation_mail())) is False
+
+
 def test_accept_url_joins_frontend_base_without_double_slash() -> None:
     settings = Settings(frontend_base_url="https://learn.example.com/")
     assert (
@@ -173,7 +227,8 @@ def test_accept_url_joins_frontend_base_without_double_slash() -> None:
 
 def _invitation_mail() -> InvitationEmail:
     return InvitationEmail(
-        to="student@example.com",
+        # 非保留域名：适配器会先过「保留域名不发信」的闸，用 example.com 会被直接拦下。
+        to="student@school.edu.cn",
         space_name="高二物理",
         role="teacher",
         accept_url="http://127.0.0.1:5173/accept-invitation?token=tok-123",
@@ -226,7 +281,7 @@ def test_smtp_sender_builds_and_sends_chinese_invitation(monkeypatch) -> None:  
     assert (smtp.host, smtp.port) == ("smtp.qq.com", 465)
     assert smtp.logged_in == ("1916715291@qq.com", "auth-code")
     message = smtp.messages[-1]
-    assert message["To"] == "student@example.com"
+    assert message["To"] == "student@school.edu.cn"
     # 中文标题必须被编码成 RFC 2047，否则 QQ 邮箱显示乱码。
     subject = str(make_header(decode_header(str(message["Subject"]))))
     assert "邀请你加入学习空间" in subject

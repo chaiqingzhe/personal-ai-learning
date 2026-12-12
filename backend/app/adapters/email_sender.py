@@ -53,6 +53,31 @@ logger = logging.getLogger(__name__)
 #: 角色中文名：邮件正文写给「人」看，不暴露 owner/teacher/student 这些枚举字面量。
 _ROLE_LABELS = {"owner": "所有者", "teacher": "老师", "student": "学生"}
 
+#: RFC 2606 / RFC 6761 保留域名：**永远不会有人收到**，发出去只会触发退信。
+#: 2026-12-12 曾因测试夹具用 ``*@example.com`` 建邀请、而 pytest 又读到了真实
+#: ``.env`` 里的 QQ SMTP 凭据，导致约 60 封退信打进真实邮箱。这里做最后一道闸：
+#: 保留域名一律不发信（返回 False，业务上等同「未配置/发送失败」）。
+_RESERVED_EMAIL_DOMAINS = frozenset(
+    {"example.com", "example.org", "example.net", "invalid", "localhost", "test"}
+)
+
+
+def is_deliverable_recipient(address: str) -> bool:
+    """收件地址是否值得真的发信（拒绝占位域名与空地址）。"""
+
+    candidate = (address or "").strip().lower()
+    if "@" not in candidate:
+        return False
+    domain = candidate.rsplit("@", 1)[-1]
+    if not domain or domain in _RESERVED_EMAIL_DOMAINS:
+        return False
+    # 允许 ``*.example.com`` / ``*.invalid`` 之类的子域（仍然是保留域）。
+    return not any(
+        domain == reserved or domain.endswith("." + reserved)
+        for reserved in _RESERVED_EMAIL_DOMAINS
+    )
+
+
 
 @dataclass(frozen=True, slots=True)
 class InvitationEmail:
@@ -119,6 +144,13 @@ class SmtpEmailSender:
     async def send_invitation(self, mail: InvitationEmail) -> bool:
         if not self.configured:
             return False
+        if not is_deliverable_recipient(mail.to):
+            logger.info(
+                "跳过保留域名收件人，不发信（不会产生退信）: to=%s space=%s",
+                mail.to,
+                mail.space_name,
+            )
+            return False
         message = self._build_message(mail)
         try:
             await asyncio.to_thread(self._send_sync, message)
@@ -182,6 +214,12 @@ class SmtpEmailSender:
 def build_email_sender(settings: Settings) -> EmailSender:
     """按配置装配发送器；三要素不齐时退化为 ``NullEmailSender``。"""
 
+    # 测试环境永不真发信：pytest 的 ``Settings`` 能读到仓库里的 ``.env``，
+    # 一旦运维填了真实 SMTP 授权码，测试夹具里的 example.com 收件人就会触发
+    # 真实退信（2026-12-12 事故）。显式按 env 关闭，测试无法「意外联网」。
+    if settings.env == "test":
+        logger.debug("test 环境不发送邮件，邀请只返回链接")
+        return NullEmailSender()
     if not (settings.smtp_host and settings.smtp_user and settings.smtp_password):
         logger.debug("未配置 SMTP，邀请邮件只返回链接（人工转发）")
         return NullEmailSender()
@@ -209,4 +247,5 @@ __all__ = [
     "SmtpEmailSender",
     "build_accept_url",
     "build_email_sender",
+    "is_deliverable_recipient",
 ]

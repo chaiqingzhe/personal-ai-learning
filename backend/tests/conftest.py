@@ -17,7 +17,11 @@ from app.main import create_app
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
+    # ``_env_file=None`` 让测试完全忽略仓库里的 ``.env``：否则本地一旦填了真实
+    # SMTP 授权码 / AI Key，测试夹具就会真的发信、真的联网（2026-12-12 退信事故
+    # 与 tutor 模型目录联网都由此而来）。
     return Settings(
+        _env_file=None,
         env="test",
         database_url=f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
         jwt_secret="test-only-secret-that-is-at-least-32-bytes",

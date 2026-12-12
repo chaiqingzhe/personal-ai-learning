@@ -17,9 +17,9 @@
 | 范围 | 数量 | 门禁口径 |
 | --- | --- | --- |
 | 后端 | 19 | 默认检查 |
-| 前端 | 10 | 默认检查 |
+| 前端 | 11 | 默认检查 |
 | 可选离线/评估 | 8 | 仅 `--include-optional` |
-| 合计 | 37 | — |
+| 合计 | 38 | — |
 
 ## 后端（backend/pyproject.toml）
 
@@ -53,6 +53,7 @@
 | `@types/react` | 18.3.32 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/@types/react/LICENSE（DefinitelyTyped，已存在，未归档） |
 | `@types/react-dom` | 18.3.1 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/@types/react-dom/LICENSE（已存在，未归档） |
 | `@vitejs/plugin-react` | 4.3.4 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/@vitejs/plugin-react/LICENSE（已存在，未归档） |
+| `katex` | 0.19.1 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/katex/LICENSE（已随包安装，未归档） |
 | `react` | 18.3.1 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/react/LICENSE（已存在，未归档） |
 | `react-dom` | 18.3.1 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/react-dom/LICENSE（已存在，未归档） |
 | `react-router-dom` | 6.30.6 | MIT | frontend/package.json | 已登记（原文待归档） | TODO：frontend/node_modules/react-router-dom/LICENSE.md（已存在，未归档） |

@@ -130,9 +130,16 @@ export interface TutorTurnPayload {
   submitted?: boolean | null;
 }
 
-/** ``GET /questions/``（后端路由带尾斜杠，避免一次 307）。 */
+/** ``GET /questions/``（后端路由带尾斜杠，避免一次 307）。
+ *
+ * ``view: 'student'`` 不能省：后端列表接口默认 ``view=default``，会把
+ * ``answer`` / ``solution_steps`` 一并回给浏览器——导师选题页只需要题干，
+ * 学生手上不该出现标准答案（否则提示阶梯 L0–L4 直接失效）。
+ */
 export function listTutorQuestions(limit = 20): Promise<QuestionList> {
-  return api.get<QuestionList>('/questions/', { query: { limit, offset: 0 } });
+  return api.get<QuestionList>('/questions/', {
+    query: { limit, offset: 0, view: 'student' },
+  });
 }
 
 /** ``POST /tutor/sessions`` 的可选背景：为什么开这次会话、材料在哪、挂在哪个节点。 */

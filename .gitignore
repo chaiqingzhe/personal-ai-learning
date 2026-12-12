@@ -28,6 +28,9 @@ pytest-of-*/
 # 本地数据库（Alembic 迁移生成的文件、测试临时库、知识 seed 的产物）
 *.db
 *.db-journal
+# SQLite WAL 模式在运行期生成的旁路文件（backend 常驻时一直存在）
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 backend/dev.db

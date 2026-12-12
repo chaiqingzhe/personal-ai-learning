@@ -7,6 +7,10 @@
 > 前端 `<PI_HOST>:8084`、后端 `127.0.0.1:8000`、`personal-ai-worker`（`--with-services`）均为 active；
 > 11 个页面与关键 API 全部 200/201，备份指标 `kept=5` 且 `last_success>0`，前端产物 `index-CaI1XORl.js`（621.50 kB）md5 与本机一致。
 > 回滚锚点见 §5/§6；核对该版本仍用 §0 的「五件套」。
+>
+> **⚠️ 版本口径（2026-12-13）**：上面是 Pi 上**仍在运行的 005 版本**的实测锚点，属历史记录。
+> 仓库 B 线（`feat/ab-merge`）当前代码已到 `020_chunk_content_index` / 83 表 / 217,727 题 / 79,247 chunk，
+> 差异见 **§0.2 代码基线**；Pi 未升级前不要在 Pi 上用 §0.2 的数字做验收。
 
 ## 0. 当前部署状态（实测锚点，2026-12-05）
 
@@ -51,6 +55,26 @@
 > .venv/bin/python -m alembic current && .venv/bin/python -m alembic upgrade head
 > ```
 
+### 0.2 代码基线（B 线 `feat/ab-merge`，2026-12-13；Pi 上仍是 §0 的 005 版本）
+
+> 这一节是**仓库当前代码的事实**，不是 Pi 的实测状态。Pi 想升到本基线要按 §5 走一遍
+> （先在 Pi 上留 `app.db.bak-<STAMP>` / `dist.bak-<STAMP>` 锚点，再 `upgrade head` + 重新构建前端）。
+
+| 项 | 当前代码基线 | 核对命令（本机 / CI） |
+|---|---|---|
+| 迁移 head | `020_chunk_content_index`（唯一 head；**83 张表**） | `.venv/bin/python -m alembic heads`；`sqlite3 dev.db "select count(*) from sqlite_master where type='table'"` |
+| 后端 API | **204 条路由**（`openapi.json` paths） | `curl -s http://127.0.0.1:8000/openapi.json \| jq '.paths \| length'` |
+| 前端产物 | `frontend/dist/assets/index-hzORZo3A.js`（958.78 kB）、`index-CPcxf8jL.css`（124.50 kB） | `ls -l frontend/dist/assets/index-*.js` |
+| 题库 | **217,727 题**（middle 138,686 / college 63,114 / primary 9,188 / high 6,739） | `sqlite3 dev.db "select stage_tag,count(*) from questions group by 1"` |
+| RAG 知识库 | **79,247 chunk**，全量 1024 维 embedding；`knowledge_chunks(space_id, content)` 索引（SQLite） | `sqlite3 dev.db "select count(*) from knowledge_chunks"` |
+| 题库标签 | 100% 有年级 / 知识点 / 能力层级（`knowledge_node_questions` 327,068 / `question_capability_links` 217,727） | 见 `scripts/backfill_question_tags --dry-run` 的复核段 |
+| 开源题库扩容记录 | 见 `docs/OPEN_BANK_IMPORT.md`（33 包 / 16,513 题 / 逐题许可与溯源） | `sqlite3 dev.db "select json_extract(source_ref,'$.license'),count(*) from questions where source_ref like '%open_bank%' group by 1"` |
+| CI | 7 个 job 全绿（backend、migration smoke、frontend、e2e、secrets、compose、pg smoke） | GitHub Actions run #27 @ `5248bd4` |
+
+> PG 部署注意：`020_chunk_content_index` 在 PostgreSQL 上是 **no-op**（btree 服务不了
+> leading-wildcard LIKE），生产检索走 pgvector；迁移本身只对 SQLite 建索引，因此
+> `alembic upgrade head` 在 PG 上也能干净通过（CI `pg smoke` / `e2e` 已验证）。
+
 ---
 
 ## 1. 目录与账号假设
@@ -79,7 +103,7 @@ sudo -u personal-ai .venv/bin/python -m pip install -e .
 
 # .env 由部署者提供（参考仓库根 .env.example，全部后端变量以 APP_ 开头）
 install -m 600 <DEPLOY_DIR>/.env.example <DEPLOY_DIR>/.env
-sudo -u personal-ai .venv/bin/python -m alembic upgrade head    # → 005_wave2_modules（61 表）
+sudo -u personal-ai .venv/bin/python -m alembic upgrade head    # 当前代码基线 → 020_chunk_content_index（83 表）
 
 # 部署前自检：架构边界（含迁移写作用域门禁 + 6 条附录 D 规则）+ 许可证门禁
 sudo -u personal-ai .venv/bin/python -m scripts.check_boundaries
@@ -218,8 +242,8 @@ echo "$STAMP" > /tmp/pal_upgrade_stamp               # 记下本次锚点
 cd <DEPLOY_DIR>
 sudo -u <部署账号> git pull --ff-only
 sudo -u <部署账号> backend/.venv/bin/python -m pip install -e backend
-sudo -u <部署账号> backend/.venv/bin/python -m alembic -c backend/alembic.ini upgrade head   # → 005_wave2_modules
-cd frontend && sudo -u <部署账号> pnpm install && sudo -u <部署账号> pnpm run build          # → 176 modules
+sudo -u <部署账号> backend/.venv/bin/python -m alembic -c backend/alembic.ini upgrade head   # 当前代码基线 → 020_chunk_content_index（83 表）
+cd frontend && sudo -u <部署账号> pnpm install && sudo -u <部署账号> pnpm run build          # → dist/assets/index-hzORZo3A.js（958.78 kB）
 
 # 备份 timer（首次升级到本版时执行一次）
 sudo cp deploy/systemd/personal-ai-backup.service deploy/systemd/personal-ai-backup.timer /etc/systemd/system/
@@ -236,12 +260,14 @@ sudo systemctl restart personal-ai-backend.service personal-ai-worker.service
 
 ### 5.1 升级后核对清单（五件套 + 新页面/API）
 
-先按 §0「五件套」逐条核对：`/health` → 8084 是 `176 modules` → worker `active` →
-`alembic heads` = `005_wave2_modules` → 备份 timer `active`。
+先按 §0「五件套」逐条核对：`/health` → 8084 的 JS 产物 hash 与 §0.2 基线一致 → worker `active` →
+`alembic heads` = `020_chunk_content_index` → 备份 timer `active`。
 
 | 类型 | 验证项 | 命令 / 期望 |
 |---|---|---|
-| 迁移 | 表数与 head | `alembic heads` → `005_wave2_modules`；`sqlite3 app.db "select count(*) from sqlite_master where type='table'"` → 61 |
+| 迁移 | 表数与 head | `alembic heads` → `020_chunk_content_index`；`sqlite3 app.db "select count(*) from sqlite_master where type='table'"` → 83 |
+| 题库 | 题量与学段 | `sqlite3 app.db "select stage_tag,count(*) from questions group by 1"` → middle/college/primary/high 四段齐全（合计 217,727） |
+| RAG | chunk 与检索延迟 | `select count(*) from knowledge_chunks` → 79,247；`POST /ingestion/retrieval/search` 热态 P95 < 1.5s |
 | 新页面 | assessment / graph / projects | 浏览器打开 `/assessment`、`/graph`、`/projects`；`curl -sI http://<PI_HOST>:8084` 返回 200 |
 | 空间策略 | `/settings` | 能读/存 space 策略（导师上限、解析策略），保存后刷新仍在 |
 | 测评 API | `/api/v1/assessment` | `GET` 列表 200；`POST /assessment` 建卷 → `/start` → `/answer` → `/submit` → `/report` 全链路无 5xx |
@@ -258,11 +284,11 @@ sudo systemctl restart personal-ai-backend.service personal-ai-worker.service
 
 ## 6. 回滚（代码 / 迁移 / 数据三层，别只回代码）
 
-| 层 | 锚点（Wave2 升级） |
+| 层 | 锚点（本轮升级，目标 020） |
 |---|---|
 | 数据（SQLite） | 升级前新建的 `backend/app.db.bak-<STAMP>`；上一版 `app.db.bak-202612050938` |
 | 前端产物 | 升级前新建的 `frontend/dist.bak-<STAMP>`；上一版 `dist.bak-202612050939` |
-| 迁移 | 从 `005_wave2_modules` 回退到 `004`（诊断与排程） |
+| 迁移 | 从 `020_chunk_content_index` 回退到 `005_wave2_modules`（分步 `downgrade`，006–020 均为增量迁移） |
 | 备份 timer | 若本版首次安装，回滚时 `systemctl disable --now personal-ai-backup.timer`（可选，不回滚也不影响旧版运行） |
 
 ```bash

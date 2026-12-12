@@ -9,6 +9,7 @@ import { EmptyState } from '../../kernel/ui/EmptyState';
 import { ErrorState } from '../../kernel/ui/ErrorState';
 import { LoadingBlock } from '../../kernel/ui/Loading';
 import { MathText } from '../../kernel/ui/MathText';
+import QuestionAssets from '../questions/QuestionAssets';
 import { useToast } from '../../kernel/ui/Toast';
 import {
   answerAssessment,
@@ -548,6 +549,9 @@ function ActiveRunner({ detail, onExit }: ActiveRunnerProps): ReactElement {
           <h2 className="assessment-stem">
             <MathText text={stem} />
           </h2>
+
+          {/* 测评里同样要出「缺图」占位：否则图片题在测评页是无声的空白。 */}
+          {currentQuestionId ? <QuestionAssets questionId={currentQuestionId} /> : null}
 
           {questionLoading ? <p className="muted">正在加载选项…</p> : null}
 

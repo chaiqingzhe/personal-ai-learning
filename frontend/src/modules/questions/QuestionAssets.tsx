@@ -16,6 +16,7 @@ import type { ApiError } from '../../kernel/api/client';
 import { useAsyncData } from '../../kernel/hooks/useAsyncData';
 import { listQuestionAssets } from './api';
 import type { QuestionAsset } from './api';
+import './assets.css';
 
 const MISSING_ROLE = 'needs_asset';
 

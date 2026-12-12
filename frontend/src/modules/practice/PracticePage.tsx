@@ -11,6 +11,7 @@ import { listPending, removePending } from '../../kernel/offline/queue';
 import { EmptyState } from '../../kernel/ui/EmptyState';
 import { ErrorState } from '../../kernel/ui/ErrorState';
 import { MathText } from '../../kernel/ui/MathText';
+import QuestionAssets from '../questions/QuestionAssets';
 import { LoadingBlock } from '../../kernel/ui/Loading';
 import { MasteryBadge, masteryDelta, MasteryBar } from '../../kernel/ui/MasteryBadge';
 import { useToast } from '../../kernel/ui/Toast';
@@ -764,6 +765,10 @@ export function PracticeRunner({
             <h2 className="practice-stem">
               <MathText text={question.stem} />
             </h2>
+
+            {/* 题干提到「如图」而库里没有图时，这里出「缺图」占位：
+                学生知道该配图缺失，而不是以为自己看漏了什么。 */}
+            <QuestionAssets questionId={question.question_id} />
 
             {options.length > 0 ? (
               <div className="practice-options">

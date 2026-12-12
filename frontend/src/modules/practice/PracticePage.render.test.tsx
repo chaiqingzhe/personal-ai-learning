@@ -52,19 +52,32 @@ const emptyStates = { items: [], empty: [] };
 const noop = (): void => undefined;
 
 // 学生视图用例要换一份 ``answer: {}`` 的题；用 hoisted 让 mock 工厂读到同一个引用。
-const fixture = vi.hoisted(() => ({ question: null as Question | null }));
+// ``assets`` 用来单独验证「题干提到图、库里缺图」时作答页的占位。
+const fixture = vi.hoisted(() => ({
+  question: null as Question | null,
+  assets: null as { items: unknown[] } | null,
+}));
 
 afterEach(() => {
   fixture.question = null;
+  fixture.assets = null;
 });
 
 vi.mock('../../kernel/hooks/useAsyncData', () => {
-  // 每次渲染固定两次调用：0 = 题目，1 = 知识点状态。用奇偶判断，避免跨用例串味。
-  let call = 0;
+  // 每次渲染固定三次调用：0 = 题目，1 = 知识点状态，2 = 配图（QuestionAssets）。
+  const sequence = () => {
+    let call = 0;
+    return () =>
+      call++ % 3;
+  };
+  const next = sequence();
   return {
     useAsyncData: () => {
-      const data = call % 2 === 0 ? (fixture.question ?? QUESTION) : emptyStates;
-      call += 1;
+      const slot = next();
+      if (slot === 2) {
+        return { data: fixture.assets ?? { items: [] }, loading: false, error: null, reload: noop };
+      }
+      const data = slot === 0 ? (fixture.question ?? QUESTION) : emptyStates;
       return { data, loading: false, error: null, reload: noop };
     },
   };
@@ -229,6 +242,28 @@ describe('PracticeRunner：提交前的界面不能泄题', () => {
     expect(html).toContain('可在右侧选择自评（可选）');
     expect(html).not.toContain('判定：答对');
     expect(html).not.toContain('判定：答错');
+  });
+
+  it('题干提到配图但库里缺图：作答页直接显示「缺图」占位，不静默留白', () => {
+    fixture.assets = {
+      items: [
+        {
+          id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+          question_id: QUESTION.question_id,
+          asset_kind: 'image',
+          status: 'missing',
+          role: 'needs_asset',
+          url: null,
+          page_index: null,
+          created_at: '2026-12-12T00:00:00Z',
+        },
+      ],
+    };
+    const html = renderRunner();
+    expect(html).toContain('缺图');
+    expect(html).toContain('该题声明需要配图');
+    // 缺图也要能正常作答：题干与输入框不能被占位挤掉。
+    expect(html).toContain('求 1 + 1 的值。');
   });
 });
 

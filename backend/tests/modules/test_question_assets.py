@@ -29,6 +29,7 @@ from app.modules.questions.assets import (
     ASSET_ROOT_ENV,
     asset_file_path,
     asset_storage_relpath,
+    figure_references,
 )
 from app.modules.questions.models import Question, QuestionAsset
 
@@ -441,3 +442,100 @@ def test_asset_file_404_for_unknown_asset(client: TestClient, asset_root: Path) 
     response = client.get(f"{BASE}/assets/{uuid4()}/file", headers=_headers())
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "asset_not_found"
+
+
+# --------------------------------------------------------------- 缺图占位补齐
+def test_figure_references_only_matches_explicit_pointers() -> None:
+    assert figure_references("如图1，在△ABC中，AB=3") == ["如图"]
+    assert figure_references("图中阴影部分的面积是多少") == ["图中"]
+    assert figure_references("如下图所示，把两个三角形拼在一起") == ["如下图"]
+    assert figure_references("如图 2 与图 3 所示") == ["如图", "图 3"]
+    # 无关语境不误判：「图片」「地图」不算指图。
+    assert figure_references("图片仅供参考，地图见附录") == []
+    assert figure_references("地图中标注了各省会") == ["图中"]
+    assert figure_references(None) == []
+    assert figure_references("") == []
+    # 去重且保持出现顺序。
+    assert figure_references("如图，见图 1，如图") == ["如图", "图 1"]
+
+
+def _figure_question(
+    app,  # noqa: ANN001
+    *,
+    stem: str,
+    subject: str = "math",
+    status: str = "published",
+) -> UUID:
+    async def _do() -> UUID:
+        async with app.state.db.session() as session:
+            row = Question(
+                scope="public",
+                stage_tag="middle",
+                subject=subject,
+                question_type="choice",
+                stem=stem,
+                answer={"value": "A"},
+                status=status,
+                source="import",
+            )
+            session.add(row)
+            await session.flush()
+            return row.id
+
+    return _run(_do())
+
+
+def test_mark_missing_figure_assets_is_idempotent_and_skips_bound(
+    app, client: TestClient, asset_root: Path
+) -> None:  # noqa: ANN001
+    space_id = uuid4()
+    suspect = _figure_question(app, stem="如图，在△ABC 中，AB=3，求 BC 的长。")
+    _figure_question(app, stem="计算 1+1 的值。")
+    # 已有真实图片行的题不能被覆盖成 missing。
+    bound_question = _figure_question(app, stem="如图，求阴影面积。")
+    _make_asset(app, bound_question, status="bound")
+
+    from app.modules.questions.asset_gap import (
+        FIGURE_REFERENCE_REASON,
+        mark_missing_figure_assets,
+    )
+
+    async def _run_gap(*, dry_run: bool):  # noqa: ANN202
+        async with app.state.db.session() as session:
+            result = await mark_missing_figure_assets(
+                session, space_id=space_id, dry_run=dry_run
+            )
+            if not dry_run:
+                await session.commit()
+            return result
+
+    preview = _run(_run_gap(dry_run=True))
+    assert preview.matched == 1
+    assert preview.created == 0
+    assert preview.samples[0]["question_id"] == str(suspect)
+
+    first = _run(_run_gap(dry_run=False))
+    assert first.created == 1
+
+    async def _assets(question_id: UUID) -> list[QuestionAsset]:
+        async with app.state.db.session() as session:
+            rows = (
+                await session.execute(
+                    QuestionAsset.__table__.select().where(
+                        QuestionAsset.question_id == question_id
+                    )
+                )
+            ).all()
+            return rows
+
+    assets = _run(_assets(suspect))
+    assert len(assets) == 1
+    row = assets[0]
+    assert row.status == "missing"
+    assert row.role == "needs_asset"
+    assert row.storage_relpath is None
+    assert row.source_ref == {"reason": FIGURE_REFERENCE_REASON, "matched": ["如图"]}
+
+    second = _run(_run_gap(dry_run=False))
+    assert second.matched == 0 and second.created == 0
+    assert len(_run(_assets(suspect))) == 1

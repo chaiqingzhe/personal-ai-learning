@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from uuid import UUID
 
@@ -93,15 +94,45 @@ def mime_for_path(path: str | None) -> str:
     return mime_for_suffix(Path(path).suffix if path else None)
 
 
+#: 题干/选项里指向「配图」的说法。刻意只用明确指图的词：``如图``/``下图``/
+#: ``上图``/``图中``/``图所示``/``图 N``/``图N``/``右图``/``左图``。``图片``
+#: 不算——它出现在无关语境的比例太高，误判会把正常题目标成缺图。
+FIGURE_REFERENCE_RE = re.compile(
+    r"(?:如图|如下图|下图|上图|右图|左图|图中|图所示|图\s*[1-9][0-9]?)"
+)
+
+#: 缺图行（``status='missing'``）的来源原因，写进 ``source_ref.reason``。
+FIGURE_REFERENCE_REASON = "stem_mentions_figure"
+
+
+def figure_references(text: str | None) -> list[str]:
+    """返回文本里命中的「指图」说法（去重、保持出现顺序）。
+
+    ``None``/空串返回空列表。命中的词只用于报告与排查，不改变题目内容。
+    """
+
+    if not text:
+        return []
+    hits: list[str] = []
+    for match in FIGURE_REFERENCE_RE.finditer(text):
+        value = match.group(0).strip()
+        if value and value not in hits:
+            hits.append(value)
+    return hits
+
+
 __all__ = [
     "ASSET_FILE_URL_PREFIX",
     "ASSET_ROOT_ENV",
     "DEFAULT_MIME",
+    "FIGURE_REFERENCE_RE",
+    "FIGURE_REFERENCE_REASON",
     "MIME_BY_SUFFIX",
     "asset_file_path",
     "asset_file_url",
     "asset_storage_relpath",
     "asset_storage_root",
+    "figure_references",
     "mime_for_path",
     "mime_for_suffix",
 ]
